@@ -629,6 +629,9 @@ def start(message):
             bot.send_message(message.chat.id, text, reply_markup=keyboard.main_menu(message.chat.id),
                              disable_web_page_preview=True)
         return
+    if command == "/start" and payload.startswith("verify_"):
+        send_verification(message.chat.id, payload[7:])
+        return
     if command == "/start" and payload.startswith("ref_"):
         middleware.register_referral(message.from_user.id, payload[4:])
     send_menu(message.chat.id)
@@ -737,6 +740,26 @@ def cmd_mydata(message):
     m_mydata(message)
 
 
+def send_verification(uid, draw_id):
+    parts = middleware.split_text(middleware.verification_text(draw_id, uid))
+    for i, part in enumerate(parts):
+        bot.send_message(uid, part,
+                         reply_markup=keyboard.main_menu(uid) if i == len(parts) - 1 else None,
+                         disable_web_page_preview=True)
+
+
+@bot.message_handler(commands=["verify"], func=lambda m: m.chat.type == "private")
+def cmd_verify(message):
+    ensure_user(message.from_user)
+    words = (message.text or "").split(maxsplit=1)
+    arg = (words[1].strip().lstrip("#") if len(words) > 1 else "")
+    if arg:
+        return send_verification(message.chat.id, arg)
+    bot.send_message(message.chat.id, T(message.chat.id)["verify"]["usage"],
+                     reply_markup=keyboard.main_menu(message.chat.id),
+                     disable_web_page_preview=True)
+
+
 # ======================= АВТООБНАРУЖЕНИЕ КАНАЛОВ =======================
 @bot.my_chat_member_handler()
 def on_my_chat_member(update):
@@ -763,6 +786,14 @@ def on_channel_post(m):
         middleware.remember_chat(m.chat, None, can_post=True)
     except Exception:
         log.exception("on_channel_post")
+
+
+@bot.message_reaction_handler(func=lambda u: True)
+def on_reaction(update):
+    try:
+        middleware.handle_reaction(update)
+    except Exception:
+        log.exception("on_reaction")
 
 
 # ======================= ШАГИ (FSM) =======================
@@ -1166,6 +1197,8 @@ def route_callback(call):
     if cmd == "join":
         text, alert = middleware.start_join(call)
         return answer(call, text or None, alert)
+    if cmd == "rjoin":
+        return answer(call, t["post"]["reaction_hint"], True)
     if cmd == "cap":
         text, alert = middleware.handle_captcha(call)
         return answer(call, text or None, alert)
@@ -1340,8 +1373,14 @@ def route_callback(call):
         return show_settings(uid, d, call.message)
     if cmd == "tog":
         field = p[2] if len(p) > 2 else ""
-        if field not in ("refs", "boost"):
+        if field not in ("refs", "boost", "entry"):
             return answer(call)
+        if field == "entry":
+            current = getattr(d, "entry_mode", "button")
+            db.update(models.Draw, {"entry_mode": "reaction" if current != "reaction" else "button"},
+                      id=d.id)
+            answer(call)
+            return show_settings(uid, db.get_one(models.Draw, id=d.id), call.message)
         key = "refs_enabled" if field == "refs" else "boost_enabled"
         new = 0 if getattr(d, key) else 1
         values = {key: new}
@@ -1392,6 +1431,7 @@ def _setup_commands():
             telebot.types.BotCommand("start", "Меню"),
             telebot.types.BotCommand("help", "Как пользоваться ботом"),
             telebot.types.BotCommand("mydata", "Мои данные и удаление"),
+            telebot.types.BotCommand("verify", "Проверить честность розыгрыша"),
             telebot.types.BotCommand("cancel", "Отменить текущий шаг"),
         ])
     except Exception:
@@ -1408,6 +1448,7 @@ if __name__ == "__main__":
         # skip_pending: после простоя не переигрываем старые нажатия кнопок
         bot.infinity_polling(allowed_updates=[
             "message", "callback_query", "my_chat_member", "channel_post",
+            "message_reaction", "message_reaction_count",
         ], skip_pending=True)
     finally:
         middleware.stop_worker()
