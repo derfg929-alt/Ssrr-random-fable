@@ -53,6 +53,8 @@ class FakeBot:
     callback_query_handler = message_handler
     my_chat_member_handler = message_handler
     channel_post_handler = message_handler
+    message_reaction_handler = message_handler
+    message_reaction_count_handler = message_handler
 
     # ---- API ----
     def get_me(self):

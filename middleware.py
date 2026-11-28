@@ -15,13 +15,14 @@ from telebot.apihelper import ApiTelegramException
 
 import captcha
 import config
+import fair
 import keyboard
 import models
 from app import bot, db
 from base import IntegrityError
 from models import utcnow
-from tool import (T, TD, boost_link, bot_username, esc, fmt_dt, ikb, short, tz_name,
-                  user_tz)
+from tool import (T, TD, boost_link, bot_username, esc, fmt_dt, ikb, plain_len, short,
+                  tz_name, user_tz)
 
 log = logging.getLogger("bot.middleware")
 
@@ -392,6 +393,9 @@ def draw_summary(uid, d):
         "",
         f"<b>{s['channel']}:</b> {esc(d.channel_name or '')}",
         f"<b>{s['mode']}:</b> {s['mode_' + display_mode]}",
+        f"<b>{s['entry']}:</b> "
+        + (s["entry_reaction"] if getattr(d, "entry_mode", "button") == "reaction"
+           else s["entry_button"]),
         f"<b>{s['start']}:</b> {fmt_dt(d.start_at, tz) if d.start_at else s['on_publish']}",
         f"<b>{s['end']}:</b> {end_text}",
         f"<b>{s['tz']}:</b> {tz_name(tz, uid)}",
@@ -489,8 +493,8 @@ def _join_precheck(user, draw_id):
     return d, None
 
 
-def join_draw_by_id(user, draw_id):
-    """Записывает участника (после капчи или при выключенной капче)."""
+def join_draw_by_id(user, draw_id, notify=True):
+    """Записывает участника (после капчи, по реакции или при выключенной капче)."""
     t = T(user.id, user.language_code)["post"]
     d, err = _join_precheck(user, draw_id)
     if err:
@@ -511,8 +515,40 @@ def join_draw_by_id(user, draw_id):
         return t["full"], True
 
     # count/both завершит воркер на ближайшем тике, когда увидит достигнутую цель
-    send_ticket_info(user, d)
+    if notify:
+        send_ticket_info(user, d)
     return t["joined"], False
+
+
+def _reaction_draw(chat_id, message_id):
+    try:
+        message_id = int(message_id)
+    except (TypeError, ValueError):
+        return None
+    for d in db.select_all(models.Draw, status="active", channel_id=str(chat_id),
+                           message_id=message_id):
+        if getattr(d, "entry_mode", "button") == "reaction":
+            return d
+    return None
+
+
+def handle_reaction(update):
+    """Участие по реакции на пост розыгрыша. Возвращает True, если участник записан."""
+    user = getattr(update, "user", None)
+    if user is None or getattr(user, "is_bot", False):
+        return False  # анонимные реакции и боты не дают имени для списка
+    if not getattr(update, "new_reaction", None):
+        return False  # реакцию сняли — уже записанного не удаляем
+    chat = getattr(update, "chat", None)
+    d = _reaction_draw(getattr(chat, "id", None), getattr(update, "message_id", None))
+    if d is None:
+        return False
+    try:
+        text, _ = join_draw_by_id(user, d.id, notify=False)
+    except Exception:
+        log.exception("не удалось записать участника по реакции #%s", d.id)
+        return False
+    return text == T(user.id, getattr(user, "language_code", None))["post"]["joined"]
 
 
 def start_join(call):
@@ -530,6 +566,8 @@ def begin_join(user, draw_id):
     d, err = _join_precheck(user, draw_id)
     if err:
         return err
+    if getattr(d, "entry_mode", "button") == "reaction":
+        return T(user.id, user.language_code)["post"]["reaction_hint"], True
     if not config.CAPTCHA_ENABLED:
         return join_draw_by_id(user, d.id)
     # Повторное нажатие не должно плодить новые капчи: показываем уже выданную.
@@ -641,7 +679,13 @@ def publish_draw(draw_id):
     if not db.update(models.Draw, {"status": "active"}, id=draw_id, status="scheduled"):
         return False, None  # уже опубликован другим потоком
     d = db.get_one(models.Draw, id=draw_id)
-    text = d.text or ""
+    t = TD(d)["post"]
+    seed = d.seed or fair.new_seed()
+    commit = fair.commit(seed)
+    db.update(models.Draw, {"seed": seed, "seed_hash": commit}, id=d.id)
+    d = db.get_one(models.Draw, id=d.id)
+
+    text, extra = _post_text(d, t, commit)
     try:
         msg = send_post(d.channel_id, d.file_type, d.file_id, text, keyboard.join_kb(d, 0))
     except Exception as e:
@@ -652,9 +696,29 @@ def publish_draw(draw_id):
         except Exception:
             pass
         return False, str(e)
+    if extra:
+        try:
+            bot.send_message(d.channel_id, extra, reply_to_message_id=msg.message_id,
+                             disable_web_page_preview=True)
+        except Exception:
+            log.debug("не удалось отправить коммит к посту #%s", d.id, exc_info=True)
     db.update(models.Draw, {"message_id": msg.message_id, "shown_count": 0}, id=d.id)
     _synced.add(d.id)
     return True, post_link(db.get_one(models.Draw, id=d.id))
+
+
+def _post_text(d, t, commit):
+    """Текст поста + подпись о честности. Если не влезает в лимит — выносим отдельно."""
+    text = d.text or ""
+    footer = []
+    if getattr(d, "entry_mode", "button") == "reaction":
+        footer.append(t["reaction_post_hint"])
+    footer.append(t["fair_commit"].format(hash=commit[:16]))
+    limit = 1024 if (d.file_type or "text") != "text" else 4096
+    candidate = text + "\n\n" + "\n".join(footer)
+    if plain_len(candidate) <= limit:
+        return candidate, ""
+    return text, "\n".join(footer)
 
 
 def load_winners(d):
@@ -716,6 +780,64 @@ def results_text(d, uid):
     return "\n".join(lines)
 
 
+def verification_text(draw_id, uid):
+    """Отчёт проверки честности: пересчитывает победителей из раскрытого seed."""
+    t = T(uid)["verify"]
+    try:
+        draw_id = int(draw_id)
+    except (TypeError, ValueError):
+        return t["not_found"].format(id=draw_id)
+    d = db.get_one(models.Draw, id=draw_id)
+    if not d:
+        return t["not_found"].format(id=draw_id)
+    if not getattr(d, "fair", ""):
+        if d.status != "finished":
+            return t["not_finished"].format(id=d.id, hash=esc(d.seed_hash or "—"))
+        return t["legacy"].format(id=d.id)
+    try:
+        audit = json.loads(d.fair)
+        entries = [(str(uid_), int(weight)) for uid_, weight in audit.get("players") or []]
+        seed = str(audit.get("seed") or "")
+        round_no = int(audit.get("round") or 0)
+        count = int(audit.get("count") or 0)
+        exclude = [str(x) for x in audit.get("exclude") or []]
+        stored = [str(x) for x in audit.get("winners") or []]
+        digest = str(audit.get("digest") or "")
+    except (TypeError, ValueError, AttributeError):
+        return t["legacy"].format(id=d.id)
+    if not seed:
+        return t["legacy"].format(id=d.id)
+
+    recomputed, _ = fair.select(entries, count, seed, round_no, exclude)
+    by_id = {str(p.user_id): p for p in db.select_all(models.Player, draw_id=d.id)}
+    lines = [t["title"].format(id=d.id), "",
+             t["seed"].format(seed=esc(seed)),
+             t["commit"].format(hash=esc(fair.commit(seed)[:16])),
+             t["round"].format(n=round_no + 1),
+             t["players"].format(n=len(entries)),
+             t["digest"].format(digest=esc(digest[:16])), ""]
+    if recomputed:
+        lines.append(t["winners"])
+        lines.extend(winner_line(i, _winner_entry(by_id.get(uid_), uid_))
+                     for i, uid_ in enumerate(recomputed, 1))
+    else:
+        lines.append(t["no_winners"])
+    lines.append("")
+
+    commit_ok = (fair.commit(seed) == d.seed_hash) if d.seed_hash else None
+    if fair.players_digest(entries) != digest:
+        lines.append(t["digest_fail"])
+    elif recomputed != stored:
+        lines.append(t["fail"])
+    elif commit_ok is False:
+        lines.append(t["commit_fail"])
+    else:
+        lines.append(t["ok"])
+        if commit_ok is None:
+            lines.append(t["legacy_commit"])
+    return "\n".join(lines)
+
+
 def winner_line(index, w):
     """Строка победителя: @username (ссылка), иначе имя со ссылкой tg://user."""
     if not isinstance(w, dict):
@@ -769,47 +891,32 @@ def split_text(text, limit=3500):
     return parts or [""]
 
 
-def _weighted_sample(pool, weights, count):
-    """Выбор без повторов с учётом весов (билетов)."""
-    pool, weights, chosen = list(pool), list(weights), []
-    while pool and len(chosen) < count:
-        total = sum(weights)
-        if total <= 0:
-            idx = _rng.randrange(len(pool))
-        else:
-            point = _rng.uniform(0, total)
-            acc, idx = 0.0, len(pool) - 1
-            for i, weight in enumerate(weights):
-                acc += weight
-                if point < acc:
-                    idx = i
-                    break
-        chosen.append(pool.pop(idx))
-        weights.pop(idx)
-    return chosen
+def entries_for(draw_id, d=None):
+    """[(user_id, билеты), ...] в порядке входа — снимок для проверки честности."""
+    d = d if d is not None else db.get_one(models.Draw, id=draw_id)
+    players = db.select_all(models.Player, order_by=models.Player.id, draw_id=draw_id)
+    refs = ref_counts() if (d and getattr(d, "refs_enabled", 0)) else {}
+    return [(str(p.user_id), tickets_for(d, p, refs.get(str(p.user_id), 0), p.boost_count))
+            for p in players]
 
 
-def pick_winners(draw_id, count, exclude_ids=None):
+def pick_winners(draw_id, count, exclude_ids=None, rng=None):
     """Выбирает победителей. Возвращает (всего_участников, победители, был_ли_откат)."""
     d = db.get_one(models.Draw, id=draw_id)
     players = db.select_all(models.Player, order_by=models.Player.id, draw_id=draw_id)
-    pool, fallback = players, False
-    if exclude_ids:
-        exclude = {str(x) for x in exclude_ids}
-        fresh = [p for p in players if str(p.user_id) not in exclude]
-        if len(fresh) >= count:
-            pool = fresh
-        else:
-            # Новых участников не хватает — выбираем из всех, чтобы выдать нужное число.
-            fallback = bool(players)
-
-    refs = ref_counts() if (d and getattr(d, "refs_enabled", 0)) else {}
-    weights = [tickets_for(d, p, refs.get(str(p.user_id), 0), p.boost_count) if d else 1
-               for p in pool]
-    chosen = _weighted_sample(pool, weights, min(count, len(pool))) if pool else []
-    winners = [{"id": p.user_id, "name": p.name or p.username or p.user_id,
-                "username": p.username or ""} for p in chosen]
+    entries = entries_for(draw_id, d)
+    pool, fallback = fair.pool_split(entries, count, exclude_ids or ())
+    by_id = {str(p.user_id): p for p in players}
+    chosen = fair.sample(pool, count, rng or _rng)
+    winners = [_winner_entry(by_id.get(uid), uid) for uid in chosen]
     return len(players), winners, fallback
+
+
+def _winner_entry(player, uid):
+    if player is None:
+        return {"id": str(uid), "name": str(uid), "username": ""}
+    return {"id": player.user_id, "name": player.name or player.username or player.user_id,
+            "username": player.username or ""}
 
 
 def announce(d, winners, reroll, n_players=0):
@@ -822,10 +929,13 @@ def announce(d, winners, reroll, n_players=0):
         parts = [t["no_winners"]]
     if n_players:
         parts[-1] += "\n\n" + t["players_count"].format(n=n_players)
+    if getattr(d, "seed", ""):
+        parts[-1] += "\n\n" + t["fair_reveal"].format(seed=esc(d.seed), id=d.id)
     username = bot_username()
     if username:
         parts[-1] += "\n\n" + t["more_giveaways"].format(bot=f"@{username}")
-    markup = keyboard.results_kb(d.owner_id, d.id, back=False, bot=True, button=True)
+    markup = keyboard.results_kb(d.owner_id, d.id, back=False, bot=True, button=True,
+                                 verify=bool(username))
     last_id = None
     for idx, part in enumerate(parts):
         kw = {}
@@ -871,11 +981,22 @@ def finish_draw(draw_id, reroll=False, exclude_previous=False):
         d = db.get_one(models.Draw, id=draw_id)
 
     previous = load_winners(d)
-    exclude_ids = ({str(w.get("id")) for w in previous if isinstance(w, dict)}
-                   if exclude_previous else None)
-    n_players, winners, fallback = pick_winners(d.id, d.winners_count, exclude_ids)
+    exclude_ids = (sorted({str(w.get("id")) for w in previous if isinstance(w, dict)})
+                   if exclude_previous else [])
     rerolls = (d.rerolls or 0) + (1 if reroll else 0)
-    values = {"winners": json.dumps(winners, ensure_ascii=False), "rerolls": rerolls}
+    seed = d.seed or fair.new_seed()
+    entries = entries_for(d.id, d)
+    chosen_ids, fallback = fair.select(entries, d.winners_count, seed, rerolls, exclude_ids)
+    players = db.select_all(models.Player, draw_id=d.id)
+    by_id = {str(p.user_id): p for p in players}
+    winners = [_winner_entry(by_id.get(uid), uid) for uid in chosen_ids]
+    n_players = len(entries)
+    audit = {"v": 1, "seed": seed, "round": rerolls, "count": d.winners_count,
+             "exclude": exclude_ids, "players": [[uid, w] for uid, w in entries],
+             "winners": chosen_ids, "digest": fair.players_digest(entries)}
+    values = {"winners": json.dumps(winners, ensure_ascii=False), "rerolls": rerolls,
+              "seed": seed, "seed_hash": d.seed_hash,
+              "fair": json.dumps(audit, ensure_ascii=False)}
     if reroll and previous:
         history = load_reroll_log(d)
         history.append({"at": utcnow().isoformat(), "winners": previous})

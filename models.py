@@ -95,6 +95,10 @@ class Draw(Model):
     refs_enabled = Field(0)                     # 1 = рефералы дают доп. билеты
     boost_enabled = Field(0)                    # 1 = буст канала даёт доп. билеты
     boost_tickets = Field(3)                    # сколько билетов за один буст
+    entry_mode = Field("button")                # button | reaction
+    seed = Field("")                            # раскрывается после завершения
+    seed_hash = Field("")                       # коммит SHA-256(seed), публикуется в посте
+    fair = Field("")                            # JSON снимка проверки (участники, раунд, победители)
     status = Field("draft")
     message_id = Field()
     shown_count = Field(-1)                     # какое число сейчас на кнопке

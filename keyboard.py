@@ -101,16 +101,21 @@ def _pretty_join_label(label):
 
 def join_kb(draw, count=0, preview=False, styled=True):
     t = TD(draw)["post"]
-    label = _pretty_join_label(draw.button_text or t["join_default"])
-    if count:
-        label = f"{label} · {count}"
-    label = short(label, 64)
+    reaction = getattr(draw, "entry_mode", "button") == "reaction"
     username = "" if preview else bot_username()
-    if preview:
-        target = "noop"
+    if reaction:
+        label = t["reaction_button"] + (f" · {count}" if count else "")
+        target = "noop" if preview else f"rjoin:{draw.id}"
     else:
-        # Кнопка-ссылка открывает бота и переживает пересылку поста.
-        target = f"https://t.me/{username}?start=join_{draw.id}" if username else f"join:{draw.id}"
+        label = _pretty_join_label(draw.button_text or t["join_default"])
+        if count:
+            label = f"{label} · {count}"
+        if preview:
+            target = "noop"
+        else:
+            # Кнопка-ссылка открывает бота и переживает пересылку поста.
+            target = f"https://t.me/{username}?start=join_{draw.id}" if username else f"join:{draw.id}"
+    label = short(label, 64)
     style = "success" if styled else None
     row = (label, target) + ((style,) if style else ())
     rows = [[row]]
@@ -185,6 +190,8 @@ def settings_kb(user_id, d):
     else:
         limit = d.max_players or T(user_id)["common"]["unlimited"]
         rows.append([(t["limit"].format(n=limit), f"ed:{i}:max")])
+    rows.append([(t["entry_reaction"] if getattr(d, "entry_mode", "button") == "reaction"
+                  else t["entry_button"], f"tog:{i}:entry")])
     rows.append([(t["refs_on"] if d.refs_enabled else t["refs_off"], f"tog:{i}:refs")])
     rows.append([(t["boost_on"].format(n=d.boost_tickets or config.BOOST_TICKETS_DEFAULT)
                   if d.boost_enabled else t["boost_off"], f"tog:{i}:boost")])
@@ -192,7 +199,7 @@ def settings_kb(user_id, d):
     return ikb(rows)
 
 
-def results_kb(user_id, draw_id, back=True, bot=True, button=False):
+def results_kb(user_id, draw_id, back=True, bot=True, button=False, verify=False):
     t = T(user_id)
     rows = []
     if back:
@@ -203,6 +210,9 @@ def results_kb(user_id, draw_id, back=True, bot=True, button=False):
         username = bot_username()
         if username:
             rows.append([(t["post"]["bot_button"], f"https://t.me/{username}")])
+        if verify and username:
+            rows.append([(t["post"]["verify_button"],
+                          f"https://t.me/{username}?start=verify_{draw_id}")])
     return ikb(rows) if rows else None
 
 
