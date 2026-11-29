@@ -174,11 +174,15 @@ def send_ticket_info(user, d):
     text = ticket_text(d, user.id)
     if not text:
         return
-    t = T(user.id, getattr(user, "language_code", None))["post"]
+    texts = T(user.id, getattr(user, "language_code", None))
+    t = texts["post"]
     rows = []
     link = invite_link(user.id)
     if getattr(d, "refs_enabled", 0) and link:
-        rows.append([(t["invite_button"], link)])
+        text += "\n" + t["invite_link_line"].format(link=link)
+        share = ("https://t.me/share/url?url=" + quote(link, safe="")
+                 + "&text=" + quote(texts["menu"]["invite_share_text"], safe=""))
+        rows.append([(t["invite_button"], share)])
     if getattr(d, "boost_enabled", 0):
         boost = boost_link(d)
         if boost:

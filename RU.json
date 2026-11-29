@@ -243,6 +243,7 @@
     "tickets_breakdown": "База: 1 · Рефералы: {refs} · Бусты: {boost}×{per_boost}",
     "tickets_total": "Всего билетов: {total} · Ваш шанс: {chance}%",
     "invite_button": "🍀 Пригласить друга (+1 билет)",
+    "invite_link_line": "🍀 Ваша ссылка для друзей: {link}",
     "boost_button": "🚀 Забустить канал (+{n} билета)",
     "boost_check": "🔄 Проверить буст",
     "boost_checked": "Бустов учтено: {n}. Билеты обновлены.",
