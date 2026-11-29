@@ -243,6 +243,7 @@
     "tickets_breakdown": "Base: 1 · Referrals: {refs} · Boosts: {boost}×{per_boost}",
     "tickets_total": "Total tickets: {total} · Your chance: {chance}%",
     "invite_button": "🍀 Invite a friend (+1 ticket)",
+    "invite_link_line": "🍀 Your referral link: {link}",
     "boost_button": "🚀 Boost the channel (+{n} tickets)",
     "boost_check": "🔄 Check boost",
     "boost_checked": "Boosts counted: {n}. Tickets updated.",

@@ -1,4 +1,5 @@
 from datetime import datetime
+from urllib.parse import quote
 
 import main
 import middleware
@@ -144,3 +145,18 @@ def test_ref_counts_is_cached_and_updated(db):
     assert first["1"] == 2
     middleware.invalidate_ref_counts()
     assert middleware.ref_counts()["1"] == 2
+
+
+def test_ticket_info_invite_button_opens_share_dialog(db, bot, make_user):
+    draw = _draw(db, refs_enabled=1)
+    user = make_user(700)
+    db.new(models.Player, draw_id=draw.id, user_id="700", name="u")
+
+    middleware.send_ticket_info(user, draw)
+
+    chat_id, text, kwargs = bot.sent[-1]
+    ref_link = "https://t.me/testbot?start=ref_700"
+    assert ref_link in text
+    button = kwargs["reply_markup"].keyboard[0][0]
+    assert button.url.startswith("https://t.me/share/url?")
+    assert quote(ref_link, safe="") in button.url
