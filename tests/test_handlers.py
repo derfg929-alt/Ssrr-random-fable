@@ -295,6 +295,15 @@ def test_full_wizard_flow(db, bot, make_message, make_call, monkeypatch):
     assert [w["id"] for w in winners] == ["700"]
 
 
+def test_invite_callback_sends_referral_link(db, bot, make_call):
+    main.route_callback(make_call("inv:1", uid=700))
+
+    chat_id, text, kwargs = bot.sent[-1]
+    assert "<code>https://t.me/testbot?start=ref_700</code>" in text
+    button = kwargs["reply_markup"].keyboard[0][0]
+    assert button.url.startswith("https://t.me/share/url?")
+
+
 def fsm_state(uid):
     from app import fsm
 

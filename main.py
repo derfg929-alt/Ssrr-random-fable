@@ -667,17 +667,22 @@ def m_support(m):
     bot.send_message(m.chat.id, T(m.chat.id)["menu"]["support"])
 
 
-def m_invite(m):
-    uid = m.chat.id
+def send_invite(uid):
     username = bot_username()
-    link = f"https://t.me/{username}?start=ref_{uid}" if username else "https://t.me/your_bot"
+    link = f"https://t.me/{username}?start=ref_{uid}" if username else ""
     t = T(uid)["menu"]
     invited = middleware.referral_count(uid)
-    share = ("https://t.me/share/url?url=" + quote(link, safe="")
-             + "&text=" + quote(t["invite_share_text"], safe=""))
-    bot.send_message(uid, t["invite"].format(link=link, invited=invited),
-                     disable_web_page_preview=True,
-                     reply_markup=ikb([[(t["invite_share"], share)]]))
+    text = t["invite"].format(link=f"<code>{link}</code>" if link else "—", invited=invited)
+    kb = None
+    if link:
+        share = ("https://t.me/share/url?url=" + quote(link, safe="")
+                 + "&text=" + quote(t["invite_share_text"], safe=""))
+        kb = ikb([[(t["invite_share"], share)]])
+    bot.send_message(uid, text, disable_web_page_preview=True, reply_markup=kb)
+
+
+def m_invite(m):
+    send_invite(m.chat.id)
 
 
 def m_help(m):
@@ -1294,6 +1299,9 @@ def route_callback(call):
         return quick_choice(call, cmd, p)
     if cmd == "rr":
         return channel_reroll(call, p[1] if len(p) > 1 else "")
+    if cmd == "inv":
+        answer(call)
+        return send_invite(uid)
 
     d = owned(call, p[1] if len(p) > 1 else "")
     if d is None:
