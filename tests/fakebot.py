@@ -109,6 +109,15 @@ class FakeBot:
         self.commands = list(commands)
         return True
 
+    def get_updates(self, offset=None, limit=None, timeout=20, allowed_updates=None,
+                    long_polling_timeout=20):
+        self._check("get_updates")
+        return []
+
+    def process_new_updates(self, updates):
+        self._check("process_new_updates")
+        return None
+
     def get_chat(self, chat_id):
         self._check("get_chat")
         key = str(chat_id)

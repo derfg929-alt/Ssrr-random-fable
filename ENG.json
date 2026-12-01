@@ -19,7 +19,7 @@
     "invite_share": "📤 Share",
     "invite_share_text": "🎁 Check out the giveaway bot!",
     "tickets_title": "🎫 Your tickets and chances:",
-    "help_text": "❓ <b>How this bot works</b>\n\n1. Add the bot as a channel admin (with “Post messages”).\n2. “🎉 Create giveaway” → channel → text → media → winners → time.\n3. Publish the post: people tap the button under it or add a reaction (switch in “Settings”).\n\n🎁 “Invite” gives your referral link for friends.\n\nCommands: /start, /help, /verify, /mydata, /cancel.\n\n🔒 Fairness: the post contains a seed hash; after the draw the seed is revealed and anyone can recompute the winners with /verify <id>.",
+    "help_text": "❓ <b>How this bot works</b>\n\n1. Add the bot as a channel admin. Posting rights are required for the giveaway channel itself, but not for an extra subscription channel.\n2. “🎉 Create giveaway” → channel → text → media → winners → time.\n3. Publish the post: people tap the button under it or add a reaction (switch in “Settings”).\n\n🎁 “Invite” gives your referral link for friends.\n\nCommands: /start, /help, /mydata, /cancel.",
     "my_data_text": "👤 <b>Your data</b>\n\nID: {id}\nUsername: {username}\nLanguage: {lang}\nFriends invited: {refs}\nJoined via your link: {invited}\nGiveaways joined: {draws}\n\nWe keep it to run giveaways and count tickets. You can delete it at any time.",
     "delete_data": "🗑 Delete my data",
     "delete_confirm": "Delete your data? Your entries in active giveaways will be removed and referral links broken.",
@@ -168,7 +168,7 @@
     "dup": "This channel is already added.",
     "limit": "You can add at most {n} channels.",
     "pick": "📣 Pick a channel users must subscribe to:",
-    "no_more": "No channels available to add. Add the bot as an admin to the channel and tap “🔄 Refresh”."
+    "no_more": "No channels available to add. Add the bot as an admin to the channel (posting rights are not required) and tap “🔄 Refresh”."
   },
   "my": {
     "no_draws": "You have no giveaways yet. Tap “Create giveaway” to start.",
@@ -215,8 +215,6 @@
     "joined": "✅ You are in! Good luck!",
     "not_subscribed": "Please subscribe first: {channels}",
     "check_failed": "Could not check your subscription. Try again later.",
-    "bot_button": "🤖 Bot",
-    "more_giveaways": "🤖 More giveaways: {bot}",
     "reroll_button": "🔄 Redraw",
     "reroll_done": "🔄 Winners have been redrawn.",
     "reroll_fallback": "ℹ️ Not enough new participants, so winners were picked from everyone.",
@@ -232,10 +230,7 @@
     "players_count": "👥 Total participants: {n}",
     "reroll_history_missing": "ℹ️ Redraws: {n} (older history is unavailable).",
     "results_not_ready": "Results are not ready yet: the giveaway is still running.",
-    "results_dm_hint": "Could not send the results in a DM. Open the bot {bot}, tap “Start” and try again.",
-    "fair_commit": "🔒 Fairness: SHA-256(seed) = <code>{hash}</code>",
-    "fair_reveal": "🔓 Seed: <code>{seed}</code>\nCheck fairness: /verify {id}",
-    "verify_button": "🔍 Check fairness",
+    "results_dm_hint": "Could not send the results in a DM. Open the bot, tap “Start” and try again.",
     "reaction_button": "🔥 Join with a reaction",
     "reaction_hint": "To join, add any reaction to the giveaway post. React and you are in. Anonymous reactions are not counted.",
     "reaction_post_hint": "🔥 To join: add any reaction to this post.",
@@ -260,12 +255,12 @@
   },
   "channels": {
     "title": "📣 Channels where the bot is an admin\n\nPick a channel for the giveaway:",
-    "empty": "📣 The bot does not see any channels yet.\n\n1. Add the bot as a channel admin (with permission to post messages).\n2. Tap “🔄 Refresh”.\n\nYou can also send the channel @username or forward a post from it.",
+    "empty": "📣 The bot does not see any channels yet.\n\n1. Add the bot as a channel admin. Posting rights are required for the giveaway channel itself, but not for an extra subscription channel.\n2. Tap “🔄 Refresh”.\n\nYou can also send the channel @username or forward a post from it.",
     "refresh": "🔄 Refresh",
     "manual": "✍️ Enter manually",
-    "how": "Add the bot as a channel admin: Channel settings → Administrators → Add → pick the bot → enable “Post messages”. After that the channel appears here automatically.",
+    "how": "Add the bot as a channel admin: Channel settings → Administrators → Add → pick the bot. Enable “Post messages” for the giveaway channel; an extra subscription channel does not need it. After that the channel appears here automatically.",
     "not_admin": "You are not an admin of this channel.",
-    "added": "✅ Channel “{title}” is connected. It is now available for giveaways.",
+    "added": "✅ Channel “{title}” is connected. You can now pick it for a giveaway or a required subscription.",
     "create_btn": "🎉 Create giveaway"
   },
   "quick": {
@@ -348,24 +343,5 @@
     "kind_group": "group",
     "more": "…and {n} more",
     "draws_title": "🎉 <b>Giveaways</b>\n\nTotal: <b>{draws}</b>\n• {draft}: {n_draft}\n• {scheduled}: {n_scheduled}\n• {active}: {n_active}\n• {finished}: {n_finished}\n• {cancelled}: {n_cancelled}\n\n👤 Entries: <b>{players}</b> (unique: {uniq})\n🎫 Tickets in active: <b>{tickets}</b>"
-  },
-  "verify": {
-    "usage": "🔍 Fairness check: send /verify <giveaway id>.",
-    "not_found": "🔍 Giveaway #{id} was not found.",
-    "not_finished": "🔍 Giveaway #{id} is still running.\n🔒 SHA-256(seed) = <code>{hash}</code>\nThe seed will be revealed after the draw, so anyone can recompute the winners.",
-    "legacy": "🔍 Giveaway #{id} finished before provable fairness was enabled: the pick cannot be recomputed.",
-    "title": "🔍 Fairness check for giveaway #{id}",
-    "seed": "🔓 Seed: <code>{seed}</code>",
-    "commit": "🔒 SHA-256(seed): <code>{hash}</code>",
-    "round": "Round: {n}",
-    "players": "👥 Participants in the list: {n}",
-    "digest": "🧾 List fingerprint: <code>{digest}</code>",
-    "winners": "🏆 Winners by recomputation:",
-    "no_winners": "No winners.",
-    "ok": "✅ Match: winners were recomputed from the seed and the participants list.",
-    "fail": "❌ Mismatch: the saved winners differ from the recomputation.",
-    "digest_fail": "❌ The participants list was changed after the draw.",
-    "commit_fail": "⚠️ The seed hash does not match the published commitment.",
-    "legacy_commit": "ℹ️ The commitment was not published: the giveaway was created before the check was enabled."
   }
 }
