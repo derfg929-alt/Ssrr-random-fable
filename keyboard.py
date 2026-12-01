@@ -124,17 +124,7 @@ def join_kb(draw, count=0, preview=False, styled=True):
         if boost_target:
             n = getattr(draw, "boost_tickets", 0) or config.BOOST_TICKETS_DEFAULT
             rows.append([(t["boost_button"].format(n=n), boost_target, "primary")])
-    if not preview and username:
-        rows.append([(t["bot_button"], f"https://t.me/{username}")])
     return ikb(rows)
-
-
-def bot_kb(user_id):
-    """Кнопка «открыть бота» для итогов розыгрыша — приводит новых пользователей."""
-    username = bot_username()
-    if not username:
-        return None
-    return ikb([[(T(user_id)["post"]["bot_button"], f"https://t.me/{username}")]])
 
 
 # ---- Капча: выбор номера картинки ----
@@ -199,20 +189,13 @@ def settings_kb(user_id, d):
     return ikb(rows)
 
 
-def results_kb(user_id, draw_id, back=True, bot=True, button=False, verify=False):
+def results_kb(user_id, draw_id, back=True, button=False):
     t = T(user_id)
     rows = []
     if back:
         rows.append([(t["common"]["back"], f"v:{draw_id}")])
     if button:
         rows.append([(t["post"]["results_button"], f"res:{draw_id}")])
-    if bot:
-        username = bot_username()
-        if username:
-            rows.append([(t["post"]["bot_button"], f"https://t.me/{username}")])
-        if verify and username:
-            rows.append([(t["post"]["verify_button"],
-                          f"https://t.me/{username}?start=verify_{draw_id}")])
     return ikb(rows) if rows else None
 
 

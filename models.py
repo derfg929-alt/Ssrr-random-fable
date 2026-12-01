@@ -96,9 +96,9 @@ class Draw(Model):
     boost_enabled = Field(0)                    # 1 = буст канала даёт доп. билеты
     boost_tickets = Field(3)                    # сколько билетов за один буст
     entry_mode = Field("button")                # button | reaction
-    seed = Field("")                            # раскрывается после завершения
-    seed_hash = Field("")                       # коммит SHA-256(seed), публикуется в посте
-    fair = Field("")                            # JSON снимка проверки (участники, раунд, победители)
+    seed = Field("")                            # внутренний seed для воспроизводимости
+    seed_hash = Field("")                       # SHA-256(seed) для внутренней сверки
+    fair = Field("")                            # JSON снимка выбора (участники, раунд, победители)
     status = Field("draft")
     message_id = Field()
     shown_count = Field(-1)                     # какое число сейчас на кнопке

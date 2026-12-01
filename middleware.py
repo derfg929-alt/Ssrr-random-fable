@@ -206,17 +206,18 @@ def bot_id():
 
 
 # ======================= АВТООБНАРУЖЕНИЕ КАНАЛОВ =======================
-_chat_cache = {}          # user_id -> (время, [(BotChat, is_admin), ...])
+_chat_cache = {}          # (user_id, need_post) -> (время, [(BotChat, is_admin), ...])
 
 
 def remember_chat(chat, user_id=None, can_post=None):
     """Сохраняет канал/группу, куда добавлен бот, чтобы показывать её кнопкой."""
-    if not config.AUTO_DETECT_CHANNELS or chat is None or chat.type == "private":
+    if chat is None or chat.type == "private":
         return
     chat_id = str(chat.id)
     existing = db.get_one(models.BotChat, chat_id=chat_id)
-    if existing and can_post is None and existing.seen_at \
-            and (utcnow() - existing.seen_at).total_seconds() < 60:
+    if existing and existing.seen_at \
+            and (utcnow() - existing.seen_at).total_seconds() < 60 \
+            and (can_post is None or bool(existing.can_post) == bool(can_post)):
         return  # частые посты в канале не должны писать в БД на каждое сообщение
     fields = {
         "title": chat.title or "",
@@ -243,6 +244,10 @@ def forget_chat(chat_id):
     _chat_cache.clear()
 
 
+def invalidate_chat_cache():
+    _chat_cache.clear()
+
+
 def _as_chat_ref(chat_id):
     s = str(chat_id)
     return int(s) if re.fullmatch(r"-?\d+", s) else s
@@ -252,18 +257,19 @@ def _check_chat_access(chat, user_id, need_post=True):
     if chat.type == "private":
         return None, "bad_chat"
     try:
-        um = bot.get_chat_member(chat.id, user_id)
-    except Exception:
-        return None, "not_admin"
-    if um.status not in ("creator", "administrator"):
-        return None, "not_admin"
-    try:
         bm = bot.get_chat_member(chat.id, bot_id())
     except Exception:
         return None, "bot_not_admin"
     if bm.status not in ("creator", "administrator"):
         return None, "bot_not_admin"
-    can_post = getattr(bm, "can_post_messages", False) or bm.status == "creator"
+    try:
+        um = bot.get_chat_member(chat.id, user_id)
+    except Exception:
+        return None, "not_admin"
+    if um.status not in ("creator", "administrator"):
+        return None, "not_admin"
+    can_post = (chat.type != "channel" or bm.status == "creator"
+                or bool(getattr(bm, "can_post_messages", False)))
     if need_post and chat.type == "channel" and not can_post:
         return None, "bot_cant_post"
     remember_chat(chat, user_id, can_post=can_post)
@@ -279,38 +285,54 @@ def verify_channel_for_user(user_id, chat_id, need_post=True):
     return _check_chat_access(chat, user_id, need_post)
 
 
-def available_channels(user_id):
-    """Каналы, которые добавил этот пользователь и где бот администратор.
+def available_channels(user_id, need_post=True):
+    """Каналы, где бот администратор и куда пользователь имеет доступ.
 
-    Возвращает [(BotChat, пользователь_админ)].
+    Пользователь видит канал, если он сам его подключил или является в нём
+    администратором. Для создания розыгрыша бот должен иметь право публикации;
+    канал без него всё равно виден администратору, а при выборе бот объяснит ошибку.
+    Для дополнительных каналов подписки право публикации не нужно.
     """
     key = str(user_id)
-    cached = _chat_cache.get(key)
+    cache_key = (key, bool(need_post))
+    cached = _chat_cache.get(cache_key)
     if cached and time.time() - cached[0] < config.CHANNEL_CACHE_TTL:
         return cached[1]
     result = []
     for c in db.select_all(models.BotChat, order_by=models.BotChat.title):
-        if str(c.added_by or "") != key:
-            continue
         try:
             bm = bot.get_chat_member(c.chat_id, bot_id())
         except Exception:
-            continue
-        if bm.status not in ("creator", "administrator"):
-            db.delete(models.BotChat, chat_id=c.chat_id)
-            continue
-        if c.type == "channel" and bm.status == "administrator" \
-                and not getattr(bm, "can_post_messages", False):
-            continue
+            bm = None
+        if bm is not None:
+            if bm.status not in ("creator", "administrator"):
+                db.delete(models.BotChat, chat_id=c.chat_id)
+                continue
+            bot_can_post = (c.type != "channel" or bm.status == "creator"
+                            or bool(getattr(bm, "can_post_messages", False)))
+        else:
+            # Telegram временно недоступен — доверяем сохранённому состоянию.
+            bot_can_post = bool(c.can_post)
         try:
             um = bot.get_chat_member(c.chat_id, user_id)
             is_admin = um.status in ("creator", "administrator")
         except Exception:
-            is_admin = False
+            is_admin = str(c.added_by or "") == key
+        if not is_admin and str(c.added_by or "") != key:
+            continue
+        if need_post and not bot_can_post and not is_admin:
+            continue
+        if bool(c.can_post) != bot_can_post:
+            db.update(models.BotChat, {"can_post": 1 if bot_can_post else 0},
+                      chat_id=c.chat_id)
+            c.can_post = 1 if bot_can_post else 0
+        if is_admin and not c.added_by:
+            db.update(models.BotChat, {"added_by": key}, chat_id=c.chat_id)
+            c.added_by = key
         result.append((c, is_admin))
         if len(result) >= config.MAX_LISTED_CHANNELS:
             break
-    _chat_cache[key] = (time.time(), result)
+    _chat_cache[cache_key] = (time.time(), result)
     return result
 
 
@@ -687,7 +709,7 @@ def publish_draw(draw_id):
     db.update(models.Draw, {"seed": seed, "seed_hash": commit}, id=d.id)
     d = db.get_one(models.Draw, id=d.id)
 
-    text, extra = _post_text(d, t, commit)
+    text, extra = _post_text(d, t)
     try:
         msg = send_post(d.channel_id, d.file_type, d.file_id, text, keyboard.join_kb(d, 0))
     except Exception as e:
@@ -703,19 +725,20 @@ def publish_draw(draw_id):
             bot.send_message(d.channel_id, extra, reply_to_message_id=msg.message_id,
                              disable_web_page_preview=True)
         except Exception:
-            log.debug("не удалось отправить коммит к посту #%s", d.id, exc_info=True)
+            log.debug("не удалось отправить подсказку к посту #%s", d.id, exc_info=True)
     db.update(models.Draw, {"message_id": msg.message_id, "shown_count": 0}, id=d.id)
     _synced.add(d.id)
     return True, post_link(db.get_one(models.Draw, id=d.id))
 
 
-def _post_text(d, t, commit):
-    """Текст поста + подпись о честности. Если не влезает в лимит — выносим отдельно."""
+def _post_text(d, t):
+    """Текст поста. Если подсказка не влезает в лимит — выносим её отдельно."""
     text = d.text or ""
     footer = []
     if getattr(d, "entry_mode", "button") == "reaction":
         footer.append(t["reaction_post_hint"])
-    footer.append(t["fair_commit"].format(hash=commit[:16]))
+    if not footer:
+        return text, ""
     limit = 1024 if (d.file_type or "text") != "text" else 4096
     candidate = text + "\n\n" + "\n".join(footer)
     if plain_len(candidate) <= limit:
@@ -782,64 +805,6 @@ def results_text(d, uid):
     return "\n".join(lines)
 
 
-def verification_text(draw_id, uid):
-    """Отчёт проверки честности: пересчитывает победителей из раскрытого seed."""
-    t = T(uid)["verify"]
-    try:
-        draw_id = int(draw_id)
-    except (TypeError, ValueError):
-        return t["not_found"].format(id=draw_id)
-    d = db.get_one(models.Draw, id=draw_id)
-    if not d:
-        return t["not_found"].format(id=draw_id)
-    if not getattr(d, "fair", ""):
-        if d.status != "finished":
-            return t["not_finished"].format(id=d.id, hash=esc(d.seed_hash or "—"))
-        return t["legacy"].format(id=d.id)
-    try:
-        audit = json.loads(d.fair)
-        entries = [(str(uid_), int(weight)) for uid_, weight in audit.get("players") or []]
-        seed = str(audit.get("seed") or "")
-        round_no = int(audit.get("round") or 0)
-        count = int(audit.get("count") or 0)
-        exclude = [str(x) for x in audit.get("exclude") or []]
-        stored = [str(x) for x in audit.get("winners") or []]
-        digest = str(audit.get("digest") or "")
-    except (TypeError, ValueError, AttributeError):
-        return t["legacy"].format(id=d.id)
-    if not seed:
-        return t["legacy"].format(id=d.id)
-
-    recomputed, _ = fair.select(entries, count, seed, round_no, exclude)
-    by_id = {str(p.user_id): p for p in db.select_all(models.Player, draw_id=d.id)}
-    lines = [t["title"].format(id=d.id), "",
-             t["seed"].format(seed=esc(seed)),
-             t["commit"].format(hash=esc(fair.commit(seed)[:16])),
-             t["round"].format(n=round_no + 1),
-             t["players"].format(n=len(entries)),
-             t["digest"].format(digest=esc(digest[:16])), ""]
-    if recomputed:
-        lines.append(t["winners"])
-        lines.extend(winner_line(i, _winner_entry(by_id.get(uid_), uid_))
-                     for i, uid_ in enumerate(recomputed, 1))
-    else:
-        lines.append(t["no_winners"])
-    lines.append("")
-
-    commit_ok = (fair.commit(seed) == d.seed_hash) if d.seed_hash else None
-    if fair.players_digest(entries) != digest:
-        lines.append(t["digest_fail"])
-    elif recomputed != stored:
-        lines.append(t["fail"])
-    elif commit_ok is False:
-        lines.append(t["commit_fail"])
-    else:
-        lines.append(t["ok"])
-        if commit_ok is None:
-            lines.append(t["legacy_commit"])
-    return "\n".join(lines)
-
-
 def winner_line(index, w):
     """Строка победителя: @username (ссылка), иначе имя со ссылкой tg://user."""
     if not isinstance(w, dict):
@@ -894,7 +859,7 @@ def split_text(text, limit=3500):
 
 
 def entries_for(draw_id, d=None):
-    """[(user_id, билеты), ...] в порядке входа — снимок для проверки честности."""
+    """[(user_id, билеты), ...] в порядке входа — снимок выбора победителей."""
     d = d if d is not None else db.get_one(models.Draw, id=draw_id)
     players = db.select_all(models.Player, order_by=models.Player.id, draw_id=draw_id)
     refs = ref_counts() if (d and getattr(d, "refs_enabled", 0)) else {}
@@ -931,13 +896,7 @@ def announce(d, winners, reroll, n_players=0):
         parts = [t["no_winners"]]
     if n_players:
         parts[-1] += "\n\n" + t["players_count"].format(n=n_players)
-    if getattr(d, "seed", ""):
-        parts[-1] += "\n\n" + t["fair_reveal"].format(seed=esc(d.seed), id=d.id)
-    username = bot_username()
-    if username:
-        parts[-1] += "\n\n" + t["more_giveaways"].format(bot=f"@{username}")
-    markup = keyboard.results_kb(d.owner_id, d.id, back=False, bot=True, button=True,
-                                 verify=bool(username))
+    markup = keyboard.results_kb(d.owner_id, d.id, back=False, button=True)
     last_id = None
     for idx, part in enumerate(parts):
         kw = {}
@@ -961,9 +920,6 @@ def close_post_button(d, n_players):
     t = TD(d)["post"]
     rows = [[(t["finished_button"].format(n=n_players), "done")],
             [(t["results_button"], f"res:{d.id}")]]
-    username = bot_username()
-    if username:
-        rows.append([(t["bot_button"], f"https://t.me/{username}")])
     try:
         bot.edit_message_reply_markup(d.channel_id, d.message_id, reply_markup=ikb(rows))
     except Exception:
@@ -1045,17 +1001,13 @@ def _notify_winners(draw_id, winners, link):
     d = db.get_one(models.Draw, id=draw_id)
     if not d:
         return
-    username = bot_username()
     for w in winners:
         try:
             wt = T(w["id"])["post"]
             text = wt["winner_dm"].format(channel=esc(d.channel_name or ""))
             if link:
                 text += f"\n{link}"
-            if username:
-                text += "\n\n" + wt["more_giveaways"].format(bot=f"@{username}")
-            bot.send_message(w["id"], text, disable_web_page_preview=True,
-                             reply_markup=keyboard.bot_kb(w["id"]))
+            bot.send_message(w["id"], text, disable_web_page_preview=True)
         except Exception:
             log.debug("не удалось написать победителю %s", w.get("id"), exc_info=True)
         time.sleep(0.05)
@@ -1073,9 +1025,6 @@ def cancel_draw(draw_id):
     if old == "active" and d.message_id:
         n = db.count(models.Player, draw_id=d.id)
         rows = [[(t["cancelled_button"].format(n=n), "done")]]
-        username = bot_username()
-        if username:
-            rows.append([(t["bot_button"], f"https://t.me/{username}")])
         try:
             bot.edit_message_reply_markup(d.channel_id, d.message_id, reply_markup=ikb(rows))
         except Exception:

@@ -227,18 +227,17 @@ def show_results(uid, d, message=None, call=None, public=False):
         try:
             for i, part in enumerate(parts):
                 bot.send_message(uid, part,
-                                 reply_markup=keyboard.results_kb(uid, d.id, back=False, bot=True)
+                                 reply_markup=keyboard.results_kb(uid, d.id, back=False)
                                  if i == len(parts) - 1 else None,
                                  disable_web_page_preview=True)
             if call:
                 answer(call)
         except Exception:
             if call:
-                answer(call, T(uid)["post"]["results_dm_hint"].format(
-                    bot=f"@{bot_username()}" if bot_username() else "бот"), True)
+                answer(call, T(uid)["post"]["results_dm_hint"], True)
         return
 
-    kb = keyboard.results_kb(uid, d.id, back=True, bot=False)
+    kb = keyboard.results_kb(uid, d.id, back=True)
     start = 0
     if message is not None:
         try:
@@ -519,7 +518,8 @@ def show_sub_channels(uid, draw_id, message=None):
     t = T(uid)["subs"]
     existing = {c.channel_id for c in db.select_all(models.DrawChannel, draw_id=d.id)}
     existing.add(str(d.channel_id))
-    chats = [(c, ok) for c, ok in middleware.available_channels(uid) if c.chat_id not in existing]
+    chats = [(c, ok) for c, ok in middleware.available_channels(uid, need_post=False)
+             if c.chat_id not in existing]
     edit_or_send(uid, message, t["pick"] if chats else t["no_more"],
                  keyboard.channels_kb(uid, chats, "subs", d.id))
 
@@ -628,9 +628,6 @@ def start(message):
         if text:
             bot.send_message(message.chat.id, text, reply_markup=keyboard.main_menu(message.chat.id),
                              disable_web_page_preview=True)
-        return
-    if command == "/start" and payload.startswith("verify_"):
-        send_verification(message.chat.id, payload[7:])
         return
     if command == "/start" and payload.startswith("ref_"):
         middleware.register_referral(message.from_user.id, payload[4:])
@@ -745,26 +742,6 @@ def cmd_mydata(message):
     m_mydata(message)
 
 
-def send_verification(uid, draw_id):
-    parts = middleware.split_text(middleware.verification_text(draw_id, uid))
-    for i, part in enumerate(parts):
-        bot.send_message(uid, part,
-                         reply_markup=keyboard.main_menu(uid) if i == len(parts) - 1 else None,
-                         disable_web_page_preview=True)
-
-
-@bot.message_handler(commands=["verify"], func=lambda m: m.chat.type == "private")
-def cmd_verify(message):
-    ensure_user(message.from_user)
-    words = (message.text or "").split(maxsplit=1)
-    arg = (words[1].strip().lstrip("#") if len(words) > 1 else "")
-    if arg:
-        return send_verification(message.chat.id, arg)
-    bot.send_message(message.chat.id, T(message.chat.id)["verify"]["usage"],
-                     reply_markup=keyboard.main_menu(message.chat.id),
-                     disable_web_page_preview=True)
-
-
 # ======================= АВТООБНАРУЖЕНИЕ КАНАЛОВ =======================
 @bot.my_chat_member_handler()
 def on_my_chat_member(update):
@@ -776,10 +753,15 @@ def on_my_chat_member(update):
         if status in ("left", "kicked"):
             middleware.forget_chat(chat.id)
             return
-        can_post = bool(getattr(update.new_chat_member, "can_post_messages", False))
+        can_post = (chat.type != "channel" or status == "creator"
+                    or bool(getattr(update.new_chat_member, "can_post_messages", False)))
         user = getattr(update, "from_user", None)
+        if not config.AUTO_DETECT_CHANNELS:
+            return
         middleware.remember_chat(chat, getattr(user, "id", None), can_post=can_post)
-        if status in ("administrator", "creator") and user and not user.is_bot:
+        old_status = getattr(getattr(update, "old_chat_member", None), "status", None)
+        if status in ("administrator", "creator") and user and not user.is_bot \
+                and old_status not in ("administrator", "creator"):
             notify_channel_added(chat, user.id)
     except Exception:
         log.exception("on_my_chat_member")
@@ -788,7 +770,8 @@ def on_my_chat_member(update):
 @bot.channel_post_handler(func=lambda m: True)
 def on_channel_post(m):
     try:
-        middleware.remember_chat(m.chat, None, can_post=True)
+        if config.AUTO_DETECT_CHANNELS:
+            middleware.remember_chat(m.chat, None, can_post=True)
     except Exception:
         log.exception("on_channel_post")
 
@@ -1281,6 +1264,7 @@ def route_callback(call):
         return show_list(uid, page, call.message)
     if cmd == "chr":
         answer(call)
+        middleware.invalidate_chat_cache()
         return show_channels(uid, call.message)
     if cmd == "chm":
         answer(call)
@@ -1309,6 +1293,7 @@ def route_callback(call):
 
     if cmd == "chrs":
         answer(call)
+        middleware.invalidate_chat_cache()
         return show_sub_channels(uid, d.id, call.message)
     if cmd == "subm":
         answer(call)
@@ -1439,11 +1424,40 @@ def _setup_commands():
             telebot.types.BotCommand("start", "Меню"),
             telebot.types.BotCommand("help", "Как пользоваться ботом"),
             telebot.types.BotCommand("mydata", "Мои данные и удаление"),
-            telebot.types.BotCommand("verify", "Проверить честность розыгрыша"),
             telebot.types.BotCommand("cancel", "Отменить текущий шаг"),
         ])
     except Exception:
         log.debug("не удалось установить список команд", exc_info=True)
+
+
+PENDING_CHAT_FIELDS = ("my_chat_member", "channel_post",
+                       "message_reaction", "message_reaction_count")
+
+
+def _drain_pending_chat_updates(allowed_updates):
+    """Обрабатывает ожидающие обновления о чатах, но не старые кнопки.
+
+    Telegram хранит обновления, пока бот офлайн. skip_pending выбросил бы и
+    добавление бота в канал, поэтому забираем только события каналов/реакций.
+    """
+    offset = None
+    for _ in range(100):
+        try:
+            updates = bot.get_updates(offset=offset, timeout=0, limit=100,
+                                      allowed_updates=allowed_updates)
+        except Exception:
+            log.debug("не удалось прочитать ожидающие обновления", exc_info=True)
+            return
+        if not updates:
+            return
+        safe = [u for u in updates
+                if any(getattr(u, field, None) is not None for field in PENDING_CHAT_FIELDS)]
+        if safe:
+            try:
+                bot.process_new_updates(safe)
+            except Exception:
+                log.exception("ошибка обработки ожидающих обновлений")
+        offset = updates[-1].update_id + 1
 
 
 if __name__ == "__main__":
@@ -1452,12 +1466,11 @@ if __name__ == "__main__":
     _setup_commands()
     middleware.start_worker()
     log.info("бот запущен")
+    allowed_updates = ["message", "callback_query", "my_chat_member", "channel_post",
+                       "message_reaction", "message_reaction_count"]
+    _drain_pending_chat_updates(allowed_updates)
     try:
-        # skip_pending: после простоя не переигрываем старые нажатия кнопок
-        bot.infinity_polling(allowed_updates=[
-            "message", "callback_query", "my_chat_member", "channel_post",
-            "message_reaction", "message_reaction_count",
-        ], skip_pending=True)
+        bot.infinity_polling(allowed_updates=allowed_updates, skip_pending=False)
     finally:
         middleware.stop_worker()
         db.save()

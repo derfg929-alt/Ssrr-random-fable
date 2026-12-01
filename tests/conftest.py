@@ -55,6 +55,7 @@ def clean_state():
     middleware.invalidate_ref_counts()
     middleware._synced.clear()
     middleware._last_edit.clear()
+    middleware._chat_cache.clear()
     middleware._stop.clear()
     while not middleware._tasks.empty():
         middleware._tasks.get_nowait()
