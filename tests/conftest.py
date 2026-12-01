@@ -17,6 +17,7 @@ os.environ["ADMIN_USERNAME"] = ""
 os.environ["USERS_ADMIN_ID"] = ""
 os.environ["REMINDERS_ENABLED"] = "1"
 os.environ["PIN_RESULTS"] = "1"
+os.environ["STRICT_SUBS_DELAY"] = "0"
 
 import telebot  # noqa: E402
 

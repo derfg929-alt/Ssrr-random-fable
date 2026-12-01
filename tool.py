@@ -26,6 +26,11 @@ def bot_username():
     return _bot_username
 
 
+def is_owner(user_id):
+    """Владелец бота: видит глобальную аналитику и пик онлайна."""
+    return str(user_id) in config.OWNER_IDS
+
+
 def is_users_admin(user_id, username=None):
     """Кому доступен список пользователей бота."""
     uid = str(user_id)

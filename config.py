@@ -41,7 +41,8 @@ DEFAULT_TZ = 180
 CAPTCHA_ENABLED = os.getenv("CAPTCHA_ENABLED", "1").lower() not in ("0", "false", "no", "off")
 
 # Владелец бота: всегда имеет админ-доступ (даже без переменных окружения).
-OWNER_IDS = {"8039111975"}
+# OWNER_IDS — ID через запятую; по умолчанию владелец проекта.
+OWNER_IDS = {x.strip() for x in os.getenv("OWNER_IDS", "8039111975").split(",") if x.strip()}
 
 # Кому доступны команды /backup и /restore (резервная копия JSON).
 # Пустое значение = доступ только владельцу и ADMIN_IDS.
@@ -69,6 +70,20 @@ COUNTER_EDIT_INTERVAL = 10
 # Напоминания владельцу о скором завершении розыгрыша (за 24 часа и за 1 час)
 REMINDERS_ENABLED = os.getenv("REMINDERS_ENABLED", "1").lower() not in ("0", "false", "no", "off")
 
+# Перепроверка подписки перед выбором победителей: участник, вышедший из канала
+# после входа, в розыгрыше не участвует.
+STRICT_SUBS_CHECK = os.getenv("STRICT_SUBS_CHECK", "1").lower() not in ("0", "false", "no", "off")
+# Пауза между проверками, чтобы не упереться в лимиты Telegram (сек).
+STRICT_SUBS_DELAY = float(os.getenv("STRICT_SUBS_DELAY", "0.03"))
+# Больше этого числа участников проверку не запускаем (0 — без ограничения).
+STRICT_SUBS_MAX = int(os.getenv("STRICT_SUBS_MAX", "5000"))
+
+# Авто-продление розыгрыша, если к концу не набралось участников.
+# AUTO_EXTEND_MIN = 0 выключает функцию.
+AUTO_EXTEND_MIN = int(os.getenv("AUTO_EXTEND_MIN", "0"))
+AUTO_EXTEND_HOURS = int(os.getenv("AUTO_EXTEND_HOURS", "24"))
+AUTO_EXTEND_MAX = int(os.getenv("AUTO_EXTEND_MAX", "1"))
+
 # Закреплять сообщение с итогами в канале (если у бота есть право закреплять)
 PIN_RESULTS = os.getenv("PIN_RESULTS", "1").lower() not in ("0", "false", "no", "off")
 
@@ -79,6 +94,7 @@ LOG_FILE = os.getenv("LOG_FILE", "")
 # Лимиты
 MAX_WINNERS = 500
 MAX_SUB_CHANNELS = 5
+MAX_PUBLISH_CHANNELS = int(os.getenv("MAX_PUBLISH_CHANNELS") or 10)
 
 # Билеты за дополнительные действия (включаются отдельно для каждого розыгрыша)
 REF_BONUS_TICKETS = 1        # +1 билет за каждого приглашённого друга

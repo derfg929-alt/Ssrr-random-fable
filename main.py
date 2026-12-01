@@ -17,8 +17,8 @@ import models
 from app import bot, db, fsm
 from models import utcnow
 from tool import (BACK_LABELS, MENU_ACTIONS, MENU_LABELS, NOW_LABELS, SKIP_LABELS, T, bot_username,
-                  ensure_user, esc, fmt_dt, get_user, html_text, ikb, is_users_admin, lang_of,
-                  parse_local_time, plain_len, short, tz_name, user_tz)
+                  ensure_user, esc, fmt_dt, get_user, html_text, ikb, is_owner, is_users_admin,
+                  lang_of, parse_local_time, plain_len, short, tz_name, user_tz)
 
 log = logging.getLogger("bot.main")
 
@@ -326,6 +326,50 @@ def m_users(m):
     _send_users_count(m.chat.id, user)
 
 
+# ======================= АНАЛИТИКА =======================
+def _bot_owner(uid):
+    return is_owner(uid)
+
+
+def analytics_text(uid):
+    t = T(uid)["analytics"]
+    owner = _bot_owner(uid)
+    lines = [t["title"]]
+    if owner:
+        g = middleware.global_analytics()
+        lines += ["", t["global_title"],
+                  t["global_body"].format(users=g["users"], draws=g["draws"],
+                                          active=g["active_draws"], players=g["players"],
+                                          events=g["events"], today=g["today_events"]),
+                  t["peak_title"]]
+        if g["peak"]:
+            lines += [t["peak_line"].format(hour=f"{h:02d}", n=n) for h, n in g["peak"]]
+        else:
+            lines.append(t["peak_none"])
+    own = middleware.owner_analytics(uid, middleware.channel_admin_ids(uid))
+    if own["draws"]:
+        avg = f"{own['participants'] / own['draws']:.1f}"
+        lines += ["", t["my_title"],
+                  t["my_body"].format(draws=own["draws"], active=own["active"],
+                                      players=own["participants"], avg=avg)]
+        if own["peak"]:
+            h, n = own["peak"][0]
+            lines.append(t["my_peak"].format(hour=f"{h:02d}", n=n))
+        lines += [t["channel_line"].format(name=esc(c["name"]), players=c["participants"],
+                                           draws=c["draws"]) for c in own["channels"][:8]]
+    else:
+        lines += ["", t["no_channels"]]
+    if not owner:
+        lines += ["", t["hint"]]
+    return "\n".join(lines)
+
+
+def m_analytics(m):
+    uid = m.chat.id
+    bot.send_message(uid, analytics_text(uid), reply_markup=keyboard.analytics_kb(uid),
+                     disable_web_page_preview=True)
+
+
 # ======================= АДМИН-ПАНЕЛЬ (ТОЛЬКО ВЛАДЕЛЕЦ) =======================
 def show_admin(uid, message=None):
     t = T(uid)["admin"]
@@ -420,9 +464,8 @@ def send_backup(uid):
 
 
 # ======================= СТАТИСТИКА (ТОЛЬКО ВЛАДЕЛЕЦ) =======================
-def _stats_tickets(draws, refs):
-    return sum(middleware.total_tickets(d, refs=refs)
-               for d in draws if d.status == "active")
+def _stats_tickets(draws):
+    return sum(middleware.total_tickets(d) for d in draws if d.status == "active")
 
 
 def show_stats(uid, message=None):
@@ -435,7 +478,7 @@ def show_stats(uid, message=None):
         draws=len(draws),
         active=len(active),
         players=db.count(models.Player),
-        tickets=_stats_tickets(draws, middleware.ref_counts()),
+        tickets=_stats_tickets(draws),
     )
     edit_or_send(uid, message, text, keyboard.stats_kb(uid))
 
@@ -476,7 +519,7 @@ def show_stats_draws(uid, message=None):
         cancelled=T(uid)["status"]["cancelled"], n_cancelled=counts["cancelled"],
         players=len(players),
         uniq=len({p.user_id for p in players}),
-        tickets=_stats_tickets(draws, middleware.ref_counts()),
+        tickets=_stats_tickets(draws),
     )
     edit_or_send(uid, message, text, keyboard.stats_back_kb(uid))
 
@@ -522,6 +565,74 @@ def show_sub_channels(uid, draw_id, message=None):
              if c.chat_id not in existing]
     edit_or_send(uid, message, t["pick"] if chats else t["no_more"],
                  keyboard.channels_kb(uid, chats, "subs", d.id))
+
+
+def show_pub_channels(uid, draw_id, message=None):
+    d = db.get_one(models.Draw, id=draw_id)
+    if not d:
+        return
+    t = T(uid)["draw"]["posts"]
+    middleware._ensure_primary_post(d)
+    existing = {str(p.channel_id) for p in middleware.draw_posts(d)}
+    chats = [(c, ok) for c, ok in middleware.available_channels(uid)
+             if c.chat_id not in existing]
+    edit_or_send(uid, message, t["add_title"] if chats else t["no_channels"],
+                 keyboard.channels_kb(uid, chats, "pubs", d.id))
+
+
+def show_pubs(uid, draw_id, message=None):
+    d = db.get_one(models.Draw, id=draw_id)
+    if not d:
+        return
+    t = T(uid)["draw"]["posts"]
+    middleware._ensure_primary_post(d)
+    posts = middleware.draw_posts(d)
+    lines = [t["title"].format(id=d.id, n=len(posts))]
+    for post in posts:
+        mark = "⭐" if str(post.channel_id) == str(d.channel_id) else "•"
+        state = t["sent"] if post.message_id and d.status in ("active", "finished") else t["pending"]
+        lines.append(f"{mark} {esc(post.channel_name or post.channel_id)} — {state}")
+    edit_or_send(uid, message, "\n".join(lines), keyboard.pubs_kb(uid, d, posts))
+
+
+def add_pub_channel(uid, d, chat_id, call=None):
+    t = T(uid)["draw"]["posts"]
+    chat, err = middleware.verify_channel_for_user(uid, chat_id)
+    if err:
+        text = T(uid)["draw"][err]
+        return answer(call, text, True) if call else bot.send_message(uid, text)
+    middleware._ensure_primary_post(d)
+    if str(chat.id) == str(d.channel_id) or db.get_one(
+            models.DrawPost, draw_id=d.id, channel_id=str(chat.id)):
+        text = t["dup"]
+        return answer(call, text, True) if call else bot.send_message(uid, text)
+    if db.count(models.DrawPost, draw_id=d.id) >= config.MAX_PUBLISH_CHANNELS:
+        text = t["limit"].format(n=config.MAX_PUBLISH_CHANNELS)
+        return answer(call, text, True) if call else bot.send_message(uid, text)
+    db.new(models.DrawPost, draw_id=d.id, channel_id=str(chat.id),
+           channel_name=chat.title or "", channel_username=chat.username or "")
+    if call:
+        answer(call, t["added"])
+        return show_pubs(uid, d.id, call.message)
+    bot.send_message(uid, t["added"])
+    return show_pubs(uid, d.id)
+
+
+def drop_pub_channel(uid, post_id, call=None):
+    try:
+        post = db.get_one(models.DrawPost, id=int(post_id))
+    except (TypeError, ValueError):
+        post = None
+    d = db.get_one(models.Draw, id=post.draw_id) if post else None
+    if not post or not d or str(d.owner_id) != str(uid) or d.status not in ("draft", "scheduled"):
+        return answer(call) if call else None
+    t = T(uid)["draw"]["posts"]
+    if str(post.channel_id) == str(d.channel_id):
+        return answer(call, t["primary"], True) if call else None
+    db.delete(models.DrawPost, id=post.id)
+    if call:
+        answer(call, t["removed"])
+    return show_pubs(uid, d.id, call.message if call else None)
 
 
 def notify_channel_added(chat, uid):
@@ -620,6 +731,7 @@ def quick_choice(call, cmd, p):
 def start(message):
     fsm.remove_state(message.chat.id)
     ensure_user(message.from_user)
+    middleware.track_activity("start")
     words = (message.text or "").split(maxsplit=1)
     command = (words[0] if words else "").split("@")[0].lower()
     payload = words[1].strip() if len(words) > 1 else ""
@@ -631,6 +743,8 @@ def start(message):
         return
     if command == "/start" and payload.startswith("ref_"):
         middleware.register_referral(message.from_user.id, payload[4:])
+    if command == "/start" and payload.startswith("dref_"):
+        middleware.register_draw_referral(message.from_user.id, payload[5:])
     send_menu(message.chat.id)
     if command == "/start" and not payload:
         pending = middleware.take_pending(message.from_user.id)
@@ -726,7 +840,8 @@ def handle_my_data(call, p):
 
 MENU_HANDLERS = {"create": m_create, "my": m_my, "channels": m_channels,
                  "lang": m_lang, "support": m_support, "invite": m_invite,
-                 "help": m_help, "users": m_users, "stats": m_stats, "admin": m_admin}
+                 "help": m_help, "users": m_users, "stats": m_stats, "admin": m_admin,
+                 "analytics": m_analytics}
 
 
 # ======================= КОМАНДЫ =======================
@@ -827,6 +942,8 @@ def _create_draw(uid, data):
         vals.pop("end_at", None)
     d = db.new(models.Draw, owner_id=str(uid), status="draft", language=lang_of(uid),
                button_text=T(uid)["post"]["join_default"], **vals)
+    db.new(models.DrawPost, draw_id=d.id, channel_id=str(d.channel_id),
+           channel_name=d.channel_name or "", channel_username=d.channel_username or "")
     fsm.remove_state(uid)
     bot.send_message(uid, T(uid)["common"]["ok"], reply_markup=keyboard.main_menu(uid))
     middleware.show_draft(uid, d.id)
@@ -966,6 +1083,7 @@ def cmd_restore(message):
 def router(m):
     try:
         uid = m.chat.id
+        middleware.track_activity("event")
         ensure_user(m.from_user)
         text = m.text if m.content_type == "text" else None
 
@@ -1181,6 +1299,11 @@ def route_callback(call):
         return answer(call, T(uid, call.from_user.language_code)["post"]["finished"], True)
     ensure_user(call.from_user)
     t = T(uid)
+    middleware.track_activity("event")
+
+    if cmd == "an":
+        answer(call)
+        return edit_or_send(uid, call.message, analytics_text(uid), keyboard.analytics_kb(uid))
 
     if cmd == "join":
         text, alert = middleware.start_join(call)
@@ -1286,6 +1409,41 @@ def route_callback(call):
     if cmd == "inv":
         answer(call)
         return send_invite(uid)
+    if cmd == "pubdel":
+        try:
+            post_id = int(p[1])
+        except (IndexError, ValueError):
+            return answer(call)
+        return drop_pub_channel(uid, post_id, call)
+    if cmd == "rtop":
+        try:
+            draw_id = int(p[1])
+        except (IndexError, ValueError):
+            return answer(call)
+        d = db.get_one(models.Draw, id=draw_id)
+        if not d:
+            return answer(call)
+        if not getattr(d, "refs_enabled", 0):
+            return answer(call, t["post"]["ref_top_disabled"], True)
+        answer(call)
+        is_owner = str(d.owner_id) == str(uid) or is_users_admin(
+            uid, getattr(call.from_user, "username", None))
+        text = middleware.referral_leaderboard_text(uid, d, is_owner=is_owner)
+        kb = ikb([[(t["post"]["ref_top_post_button"], f"rtpost:{d.id}")]]) if is_owner else None
+        return bot.send_message(uid, text, reply_markup=kb, disable_web_page_preview=True)
+    if cmd == "rtpost":
+        try:
+            draw_id = int(p[1])
+        except (IndexError, ValueError):
+            return answer(call)
+        d = db.get_one(models.Draw, id=draw_id)
+        if not d or (str(d.owner_id) != str(uid) and not is_users_admin(
+                uid, getattr(call.from_user, "username", None))):
+            return answer(call)
+        answer(call)
+        n = middleware.post_referral_leaderboard(d)
+        return bot.send_message(uid, t["post"]["ref_top_posted" if n else "ref_top_post_failed"],
+                                disable_web_page_preview=True)
 
     d = owned(call, p[1] if len(p) > 1 else "")
     if d is None:
@@ -1336,6 +1494,19 @@ def route_callback(call):
             return answer(call, t["my"]["no_players"], True)
         answer(call)
         return bot.send_document(uid, data, caption=t["my"]["players_caption"].format(id=d.id, n=n))
+    if cmd == "chk":
+        if d.status != "active":
+            return answer(call, t["draw"]["not_editable"], True)
+        players = db.select_all(models.Player, draw_id=d.id)
+        if not players:
+            return answer(call, t["my"]["no_players"], True)
+        if config.STRICT_SUBS_MAX and len(players) > config.STRICT_SUBS_MAX:
+            return answer(call, t["my"]["subs_check_too_many"].format(n=config.STRICT_SUBS_MAX), True)
+        kept, excluded, failed = middleware.filter_subscribed(d, players)
+        text = t["my"]["subs_check"].format(ok=len(kept), total=len(players), left=excluded)
+        if failed:
+            text += " " + t["my"]["subs_check_failed"]
+        return answer(call, text, True)
     if cmd == "win":
         answer(call)
         return show_results(uid, d, call.message)
@@ -1372,7 +1543,7 @@ def route_callback(call):
         return show_settings(uid, d, call.message)
     if cmd == "tog":
         field = p[2] if len(p) > 2 else ""
-        if field not in ("refs", "boost", "entry", "dice"):
+        if field not in ("refs", "boost", "entry", "dice", "subs"):
             return answer(call)
         if field == "entry":
             current = getattr(d, "entry_mode", "button")
@@ -1382,6 +1553,11 @@ def route_callback(call):
             return show_settings(uid, db.get_one(models.Draw, id=d.id), call.message)
         if field == "dice":
             db.update(models.Draw, {"dice_enabled": 0 if getattr(d, "dice_enabled", 0) else 1},
+                      id=d.id)
+            answer(call)
+            return show_settings(uid, db.get_one(models.Draw, id=d.id), call.message)
+        if field == "subs":
+            db.update(models.Draw, {"strict_subs": 0 if getattr(d, "strict_subs", 1) else 1},
                       id=d.id)
             answer(call)
             return show_settings(uid, db.get_one(models.Draw, id=d.id), call.message)
@@ -1399,7 +1575,19 @@ def route_callback(call):
         fsm.set_state(uid, "e_input", draw_id=d.id, field=p[2])
         return ask(uid, p[2], d.id)
     if cmd == "pub":
+        if len(p) > 2:
+            return add_pub_channel(uid, d, p[2], call)
         return do_publish(uid, d, call)
+    if cmd == "pubs":
+        answer(call)
+        return show_pubs(uid, d.id, call.message)
+    if cmd == "pubsadd":
+        answer(call)
+        return show_pub_channels(uid, d.id, call.message)
+    if cmd == "pubr":
+        answer(call)
+        middleware.invalidate_chat_cache()
+        return show_pub_channels(uid, d.id, call.message)
     if cmd == "subs":
         answer(call)
         return middleware.show_subs(uid, d.id, call.message)

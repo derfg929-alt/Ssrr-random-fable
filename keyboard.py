@@ -14,9 +14,9 @@ def main_menu(user_id):
     b = T(user_id)["menu"]["buttons"]
     kb = telebot.types.ReplyKeyboardMarkup(resize_keyboard=True)
     kb.row(b["create"], b["my"])
-    kb.row(b["channels"], b["invite"])
-    kb.row(b["support"], b["lang"])
-    kb.row(b["help"])
+    kb.row(b["analytics"], b["channels"])
+    kb.row(b["invite"], b["lang"])
+    kb.row(b["support"], b["help"])
     user = get_user(user_id)
     if is_users_admin(user_id, getattr(user, "username", None) if user else None):
         kb.row(b["admin"])
@@ -44,7 +44,9 @@ def channels_kb(user_id, chats, mode="create", draw_id=None):
     rows = []
     for chat, is_admin in chats:
         title = short(chat.title or chat.chat_id, 40)
-        if is_admin or mode != "create":
+        if mode == "pubs":
+            rows.append([(f"📣 {title}", f"pub:{draw_id}:{chat.chat_id}")])
+        elif is_admin or mode != "create":
             data = f"ch:{chat.chat_id}" if mode == "create" else f"sub:{draw_id}:{chat.chat_id}"
             mark = "✅ " if is_admin else "📣 "
             rows.append([(f"{mark}{title}", data)])
@@ -52,8 +54,26 @@ def channels_kb(user_id, chats, mode="create", draw_id=None):
             rows.append([(f"🔒 {title}", f"chn:{chat.chat_id}")])
     if mode == "create":
         rows.append([(t["refresh"], "chr"), (t["manual"], "chm")])
+    elif mode == "pubs":
+        rows.append([(t["refresh"], f"pubr:{draw_id}")])
     else:
         rows.append([(t["refresh"], f"chrs:{draw_id}"), (t["manual"], f"subm:{draw_id}")])
+    return ikb(rows)
+
+
+def pubs_kb(user_id, d, posts):
+    t = T(user_id)["draw"]["posts"]
+    rows = []
+    for post in posts:
+        title = short(post.channel_name or post.channel_id, 36)
+        primary = str(post.channel_id) == str(d.channel_id)
+        mark = "⭐ " if primary else ""
+        if primary:
+            rows.append([(f"{mark}{title}", "noop")])
+        else:
+            rows.append([(f"{mark}{title}", "noop"), (t["remove"], f"pubdel:{post.id}")])
+    rows.append([(t["add"], f"pubsadd:{d.id}")])
+    rows.append([(T(user_id)["common"]["back"], f"dr:{d.id}")])
     return ikb(rows)
 
 
@@ -145,6 +165,7 @@ def draft_kb(user_id, d):
         [(b["winners"], f"ed:{i}:winners"), (b["text"], f"ed:{i}:text")],
         [(b["media"], f"ed:{i}:media"), (b["button"], f"ed:{i}:btn")],
         [(b["subs"], f"subs:{i}"), (b["max"], f"ed:{i}:max")],
+        [(b["posts"], f"pubs:{i}")],
         [(b["settings"], f"fmt:{i}")],
         [(b["publish"], f"pub:{i}")],
         [(b["delete"], f"cf:{i}:del")],
@@ -188,6 +209,8 @@ def settings_kb(user_id, d):
                   if d.boost_enabled else t["boost_off"], f"tog:{i}:boost")])
     rows.append([(t["dice_on"] if getattr(d, "dice_enabled", 0) else t["dice_off"],
                   f"tog:{i}:dice")])
+    rows.append([(t["subs_check_on"] if getattr(d, "strict_subs", 1) else t["subs_check_off"],
+                  f"tog:{i}:subs")])
     rows.append([(t["back"], f"dr:{i}")])
     return ikb(rows)
 
@@ -238,6 +261,11 @@ def admin_kb(user_id):
         [(t["backup"], "ad:backup"), (t["restore"], "ad:restore")],
         [(t["refresh"], "ad:main")],
     ])
+
+
+def analytics_kb(user_id):
+    t = T(user_id)["analytics"]
+    return ikb([[(t["refresh"], "an:main")]])
 
 
 # ---- Статистика (только для владельца) ----
@@ -307,11 +335,16 @@ def card_kb(user_id, d, link=None):
         rows.append([(b["edit"], f"ed:{i}:open"), (b["delete"], f"cf:{i}:del")])
     elif d.status == "active":
         rows.append([(b["players"], f"pl:{i}"), (b["finish"], f"cf:{i}:fin")])
+        rows.append([(b["check_subs"], f"chk:{i}")])
+        if getattr(d, "refs_enabled", 0):
+            rows.append([(b["ref_stats"], f"rtop:{i}")])
         rows.append([(b["cancel"], f"cf:{i}:cancel")]
                     + ([(b["share"], share_url(user_id, d, link))] if link else []))
     elif d.status == "finished":
         rows.append([(b["results"], f"res:{i}"), (b["players"], f"pl:{i}")])
         rows.append([(b["reroll"], f"cf:{i}:rr"), (b["reroll_exclude"], f"cf:{i}:rrx")])
+        if getattr(d, "refs_enabled", 0):
+            rows.append([(b["ref_stats"], f"rtop:{i}")])
         rows.append(([(b["share"], share_url(user_id, d, link))] if link else [])
                     + [(b["delete"], f"cf:{i}:del")])
     elif d.status == "cancelled":
