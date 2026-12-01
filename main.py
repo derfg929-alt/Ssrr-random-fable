@@ -1291,6 +1291,12 @@ def route_callback(call):
     if d is None:
         return
 
+    if cmd == "dup":
+        clone = middleware.clone_draw(d.id, uid)
+        if not clone:
+            return answer(call, t["common"]["error"], True)
+        answer(call, t["my"]["cloned"].format(id=clone.id))
+        return show_card(uid, clone, call.message)
     if cmd == "chrs":
         answer(call)
         middleware.invalidate_chat_cache()
@@ -1366,11 +1372,16 @@ def route_callback(call):
         return show_settings(uid, d, call.message)
     if cmd == "tog":
         field = p[2] if len(p) > 2 else ""
-        if field not in ("refs", "boost", "entry"):
+        if field not in ("refs", "boost", "entry", "dice"):
             return answer(call)
         if field == "entry":
             current = getattr(d, "entry_mode", "button")
             db.update(models.Draw, {"entry_mode": "reaction" if current != "reaction" else "button"},
+                      id=d.id)
+            answer(call)
+            return show_settings(uid, db.get_one(models.Draw, id=d.id), call.message)
+        if field == "dice":
+            db.update(models.Draw, {"dice_enabled": 0 if getattr(d, "dice_enabled", 0) else 1},
                       id=d.id)
             answer(call)
             return show_settings(uid, db.get_one(models.Draw, id=d.id), call.message)

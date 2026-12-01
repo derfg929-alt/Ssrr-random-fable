@@ -198,6 +198,67 @@ def test_locked_no_post_channel_hidden_for_create_but_visible_for_subs(db, bot, 
         "-100888"]
 
 
+# ======================= ОБЯЗАТЕЛЬНЫЕ ПОДПИСКИ =======================
+def test_sub_channel_does_not_require_user_admin(db, bot, monkeypatch):
+    _chat_row(db, added_by="999")
+
+    def get_chat_member(chat_id, user_id):
+        if str(user_id) == "42":
+            return SimpleNamespace(status="administrator", can_post_messages=True)
+        return SimpleNamespace(status="member", can_post_messages=False)
+
+    monkeypatch.setattr(bot, "get_chat_member", get_chat_member)
+
+    chat, err = middleware.verify_channel_for_user(555, "-100777", need_post=False)
+    assert err is None and chat.id == -100777
+    _, err = middleware.verify_channel_for_user(555, "-100777", need_post=True)
+    assert err == "not_admin"
+
+
+def test_available_channels_lists_foreign_channel_for_subscriptions(db, bot, monkeypatch):
+    _chat_row(db, added_by="999")
+    monkeypatch.setattr(bot, "get_chat_member", lambda chat_id, user_id: SimpleNamespace(
+        status="administrator" if str(user_id) == "42" else "member",
+        can_post_messages=True))
+
+    assert middleware.available_channels(555, need_post=True) == []
+    result = middleware.available_channels(555, need_post=False)
+    assert [c.chat_id for c, _ in result] == ["-100777"]
+    assert result[0][1] is False
+
+
+def test_sub_picker_allows_foreign_channel(db, bot, monkeypatch):
+    draw = db.new(models.Draw, owner_id="555", channel_id="-1001", channel_name="Main",
+                  text="Prize", status="draft", winners_count=1)
+    _chat_row(db, chat_id="-100888", added_by="999", can_post=0)
+    monkeypatch.setattr(bot, "get_chat_member", lambda chat_id, user_id: SimpleNamespace(
+        status="administrator" if str(user_id) == "42" else "member",
+        can_post_messages=False))
+
+    main.show_sub_channels(555, draw.id)
+
+    buttons = [b for row in bot.sent[-1][2]["reply_markup"].keyboard for b in row]
+    target = [b for b in buttons if "Chat -100888" in b.text]
+    assert target and target[0].callback_data == f"sub:{draw.id}:-100888"
+
+
+def test_manual_sub_add_does_not_require_user_admin(db, bot, fsm, make_message, monkeypatch):
+    draw = db.new(models.Draw, owner_id="555", channel_id="-1001", channel_name="Main",
+                  text="Prize", status="draft", winners_count=1)
+    _chat_row(db, added_by="999")
+    bot.chats["@chan"] = _chat(chat_id="-100777", title="Chan", username="chan")
+    monkeypatch.setattr(bot, "get_chat_member", lambda chat_id, user_id: SimpleNamespace(
+        status="administrator" if str(user_id) == "42" else "member",
+        can_post_messages=True))
+    fsm.set_state(555, "s_add", draw_id=draw.id)
+
+    main.h_sub_add(make_message(text="@chan", uid=555), main.T(555),
+                   {"draw_id": draw.id}, "s_add")
+
+    subs = db.select_all(models.DrawChannel, draw_id=draw.id)
+    assert [s.channel_id for s in subs] == ["-100777"]
+
+
 def test_show_sub_channels_lists_channel_without_post_rights(db, bot, monkeypatch):
     draw = db.new(models.Draw, owner_id="555", channel_id="-1001", channel_name="Main",
                   text="Prize", status="draft", winners_count=1)

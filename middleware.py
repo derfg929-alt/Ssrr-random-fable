@@ -262,12 +262,13 @@ def _check_chat_access(chat, user_id, need_post=True):
         return None, "bot_not_admin"
     if bm.status not in ("creator", "administrator"):
         return None, "bot_not_admin"
-    try:
-        um = bot.get_chat_member(chat.id, user_id)
-    except Exception:
-        return None, "not_admin"
-    if um.status not in ("creator", "administrator"):
-        return None, "not_admin"
+    if need_post:
+        try:
+            um = bot.get_chat_member(chat.id, user_id)
+        except Exception:
+            return None, "not_admin"
+        if um.status not in ("creator", "administrator"):
+            return None, "not_admin"
     can_post = (chat.type != "channel" or bm.status == "creator"
                 or bool(getattr(bm, "can_post_messages", False)))
     if need_post and chat.type == "channel" and not can_post:
@@ -286,12 +287,11 @@ def verify_channel_for_user(user_id, chat_id, need_post=True):
 
 
 def available_channels(user_id, need_post=True):
-    """Каналы, где бот администратор и куда пользователь имеет доступ.
+    """Каналы, где бот администратор.
 
-    Пользователь видит канал, если он сам его подключил или является в нём
-    администратором. Для создания розыгрыша бот должен иметь право публикации;
-    канал без него всё равно виден администратору, а при выборе бот объяснит ошибку.
-    Для дополнительных каналов подписки право публикации не нужно.
+    Для создания розыгрыша пользователь должен быть администратором канала, а бот —
+    иметь право публикации. Для дополнительных каналов подписки достаточно, чтобы
+    бот был администратором: пользователю не нужно быть админом такого канала.
     """
     key = str(user_id)
     cache_key = (key, bool(need_post))
@@ -318,7 +318,7 @@ def available_channels(user_id, need_post=True):
             is_admin = um.status in ("creator", "administrator")
         except Exception:
             is_admin = str(c.added_by or "") == key
-        if not is_admin and str(c.added_by or "") != key:
+        if need_post and not is_admin and str(c.added_by or "") != key:
             continue
         if need_post and not bot_can_post and not is_admin:
             continue
@@ -427,6 +427,8 @@ def draw_summary(uid, d):
         f"<b>{s['target'] if display_mode in ('count', 'both') else s['limit']}:</b> {limit}",
         f"<b>{s['refs']}:</b> {refs_text}",
         f"<b>{s['boost']}:</b> {boost_text}",
+        f"<b>{s['dice']}:</b> "
+        + (s["on"] if getattr(d, "dice_enabled", 0) else s["off"]),
         f"<b>{s['button']}:</b> {esc(d.button_text or '')}",
         f"<b>{s['subs']}:</b> " + (", ".join(esc(c.title or "") for c in subs) or t["common"]["none"]),
     ]
@@ -737,6 +739,8 @@ def _post_text(d, t):
     footer = []
     if getattr(d, "entry_mode", "button") == "reaction":
         footer.append(t["reaction_post_hint"])
+    if getattr(d, "dice_enabled", 0):
+        footer.append(t["dice_post_hint"])
     if not footer:
         return text, ""
     limit = 1024 if (d.file_type or "text") != "text" else 4096
@@ -926,6 +930,17 @@ def close_post_button(d, n_players):
         pass
 
 
+def _roll_dice(d):
+    """Показывает анимацию выбора. Возвращает значение (0, если отправить не удалось)."""
+    try:
+        kwargs = {"reply_to_message_id": d.message_id} if d.message_id else {}
+        msg = bot.send_dice(d.channel_id, emoji="🎰", **kwargs)
+        return int(getattr(getattr(msg, "dice", None), "value", 0) or 0)
+    except Exception:
+        log.debug("не удалось отправить анимацию розыгрыша #%s", d.id, exc_info=True)
+        return 0
+
+
 def finish_draw(draw_id, reroll=False, exclude_previous=False):
     """Завершает розыгрыш (или переигрывает уже завершённый). Возвращает True/False."""
     if reroll:
@@ -944,12 +959,15 @@ def finish_draw(draw_id, reroll=False, exclude_previous=False):
     rerolls = (d.rerolls or 0) + (1 if reroll else 0)
     seed = d.seed or fair.new_seed()
     entries = entries_for(d.id, d)
-    chosen_ids, fallback = fair.select(entries, d.winners_count, seed, rerolls, exclude_ids)
+    dice_value = _roll_dice(d) if (getattr(d, "dice_enabled", 0) and entries) else 0
+    select_seed = f"{seed}:dice:{dice_value}" if dice_value else seed
+    chosen_ids, fallback = fair.select(entries, d.winners_count, select_seed, rerolls, exclude_ids)
     players = db.select_all(models.Player, draw_id=d.id)
     by_id = {str(p.user_id): p for p in players}
     winners = [_winner_entry(by_id.get(uid), uid) for uid in chosen_ids]
     n_players = len(entries)
-    audit = {"v": 1, "seed": seed, "round": rerolls, "count": d.winners_count,
+    audit = {"v": 1, "seed": seed, "select_seed": select_seed, "dice": dice_value,
+             "round": rerolls, "count": d.winners_count,
              "exclude": exclude_ids, "players": [[uid, w] for uid, w in entries],
              "winners": chosen_ids, "digest": fair.players_digest(entries)}
     values = {"winners": json.dumps(winners, ensure_ascii=False), "rerolls": rerolls,
@@ -1087,6 +1105,25 @@ def delete_draw(draw_id):
     db.delete(models.Draw, id=draw_id)
     _last_edit.pop(draw_id, None)
     _synced.discard(draw_id)
+
+
+CLONE_FIELDS = ("channel_id", "channel_name", "channel_username", "text", "file_type",
+                "file_id", "winners_count", "max_players", "button_text", "language",
+                "finish_mode", "refs_enabled", "boost_enabled", "boost_tickets",
+                "entry_mode", "dice_enabled")
+
+
+def clone_draw(draw_id, owner_id):
+    """Копирует розыгрыш в новый черновик, сохраняя настройки и доп. подписки."""
+    d = db.get_one(models.Draw, id=draw_id, owner_id=str(owner_id))
+    if not d:
+        return None
+    values = {field: getattr(d, field) for field in CLONE_FIELDS}
+    clone = db.new(models.Draw, owner_id=str(owner_id), status="draft", **values)
+    for sub in db.select_all(models.DrawChannel, order_by=models.DrawChannel.id, draw_id=d.id):
+        db.new(models.DrawChannel, draw_id=clone.id, channel_id=sub.channel_id,
+               title=sub.title, link=sub.link)
+    return clone
 
 
 # ======================= ВОРКЕР =======================
