@@ -44,9 +44,10 @@ def channels_kb(user_id, chats, mode="create", draw_id=None):
     rows = []
     for chat, is_admin in chats:
         title = short(chat.title or chat.chat_id, 40)
-        if is_admin:
+        if is_admin or mode != "create":
             data = f"ch:{chat.chat_id}" if mode == "create" else f"sub:{draw_id}:{chat.chat_id}"
-            rows.append([(f"✅ {title}", data)])
+            mark = "✅ " if is_admin else "📣 "
+            rows.append([(f"{mark}{title}", data)])
         else:
             rows.append([(f"🔒 {title}", f"chn:{chat.chat_id}")])
     if mode == "create":
@@ -185,6 +186,8 @@ def settings_kb(user_id, d):
     rows.append([(t["refs_on"] if d.refs_enabled else t["refs_off"], f"tog:{i}:refs")])
     rows.append([(t["boost_on"].format(n=d.boost_tickets or config.BOOST_TICKETS_DEFAULT)
                   if d.boost_enabled else t["boost_off"], f"tog:{i}:boost")])
+    rows.append([(t["dice_on"] if getattr(d, "dice_enabled", 0) else t["dice_off"],
+                  f"tog:{i}:dice")])
     rows.append([(t["back"], f"dr:{i}")])
     return ikb(rows)
 
@@ -313,6 +316,7 @@ def card_kb(user_id, d, link=None):
                     + [(b["delete"], f"cf:{i}:del")])
     elif d.status == "cancelled":
         rows.append([(b["delete"], f"cf:{i}:del")])
+    rows.append([(b["clone"], f"dup:{i}")])
     if link:
         rows.append([(b["link"], link)])
     rows.append([(b["back"], "lst:0")])

@@ -23,6 +23,8 @@ class FakeBot:
         self.answers = []       # (text, alert)
         self.pins = []
         self.documents = []
+        self.dice = []           # (chat_id, emoji, value, kwargs)
+        self.next_dice_value = 7
         self.deleted = []
         self.commands = []
         self.chat_members = {}  # (chat_id, user_id) -> status
@@ -76,6 +78,14 @@ class FakeBot:
         self._check("send_document")
         self.documents.append((chat_id, document, caption))
         return self._new(chat_id, caption)
+
+    def send_dice(self, chat_id, emoji=None, **kwargs):
+        self._check("send_dice")
+        value = self.next_dice_value
+        self.dice.append((chat_id, emoji, value, kwargs))
+        msg = self._new(chat_id)
+        msg.dice = SimpleNamespace(emoji=emoji, value=value)
+        return msg
 
     def edit_message_text(self, text, chat_id, message_id, **kwargs):
         self._check("edit_message_text")

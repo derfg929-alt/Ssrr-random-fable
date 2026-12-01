@@ -96,6 +96,7 @@ class Draw(Model):
     boost_enabled = Field(0)                    # 1 = буст канала даёт доп. билеты
     boost_tickets = Field(3)                    # сколько билетов за один буст
     entry_mode = Field("button")                # button | reaction
+    dice_enabled = Field(0)                     # 1 = показать анимацию выбора при завершении
     seed = Field("")                            # внутренний seed для воспроизводимости
     seed_hash = Field("")                       # SHA-256(seed) для внутренней сверки
     fair = Field("")                            # JSON снимка выбора (участники, раунд, победители)
