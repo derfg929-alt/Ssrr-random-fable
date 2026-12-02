@@ -154,7 +154,7 @@ def test_ticket_info_invite_button_opens_invite_message(db, bot, make_user):
     middleware.send_ticket_info(user, draw)
 
     chat_id, text, kwargs = bot.sent[-1]
-    ref_link = "https://t.me/testbot?start=ref_700"
+    ref_link = f"https://t.me/testbot?start=dref_{draw.id}_700"
     assert f"<code>{ref_link}</code>" in text
     button = kwargs["reply_markup"].keyboard[0][0]
     assert button.callback_data == f"inv:{draw.id}"

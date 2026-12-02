@@ -66,6 +66,7 @@ class User(Model):
     language = Field("RU")
     tz_offset = Field(config.DEFAULT_TZ)  # минуты от UTC, оставлено для совместимости
     referred_by = Field("")                     # user_id того, кто пригласил по ссылке
+    pending_ref = Field("")                     # JSON {"draw_id","inviter_id"} — реф на конкурс
 
 
 class Draw(Model):
@@ -96,6 +97,8 @@ class Draw(Model):
     boost_enabled = Field(0)                    # 1 = буст канала даёт доп. билеты
     boost_tickets = Field(3)                    # сколько билетов за один буст
     entry_mode = Field("button")                # button | reaction
+    strict_subs = Field(1)                      # 1 = перепроверять подписку перед выбором
+    extended = Field(0)                         # сколько раз розыгрыш продлевали автоматически
     dice_enabled = Field(0)                     # 1 = показать анимацию выбора при завершении
     seed = Field("")                            # внутренний seed для воспроизводимости
     seed_hash = Field("")                       # SHA-256(seed) для внутренней сверки
@@ -124,6 +127,23 @@ class DrawChannel(Model):
     link = Field()
 
 
+class DrawPost(Model):
+    """Пост розыгрыша в конкретном канале (один розыгрыш — несколько каналов)."""
+    __tablename__ = "draw_posts"
+    __pk__ = ("id",)
+    __auto__ = "id"
+    __unique__ = (("draw_id", "channel_id"),)
+    __datetime__ = ("created_at",)
+    id = Field()
+    draw_id = Field()
+    channel_id = Field()
+    channel_name = Field("")
+    channel_username = Field("")
+    message_id = Field(0)
+    shown_count = Field(-1)
+    created_at = Field(utcnow)
+
+
 class Player(Model):
     __tablename__ = "draw_players"
     __pk__ = ("id",)
@@ -136,7 +156,32 @@ class Player(Model):
     name = Field()
     username = Field()
     boost_count = Field(0)                      # бустов канала на момент входа/проверки
+    source_chat = Field("")                     # канал, из которого пришёл участник
     joined_at = Field(utcnow)
+
+
+class DrawRef(Model):
+    """Реферал, засчитанный в конкретном розыгрыше."""
+    __tablename__ = "draw_refs"
+    __pk__ = ("id",)
+    __auto__ = "id"
+    __unique__ = (("draw_id", "invited_id"),)
+    __datetime__ = ("created_at",)
+    id = Field()
+    draw_id = Field()
+    inviter_id = Field()
+    invited_id = Field()
+    created_at = Field(utcnow)
+
+
+class Activity(Model):
+    """Почасовая активность бота: нужна для «пика онлайна»."""
+    __tablename__ = "activity"
+    __pk__ = ("hour",)
+    hour = Field()                              # YYYY-MM-DDTHH (UTC)
+    events = Field(0)
+    joins = Field(0)
+    starts = Field(0)
 
 
 class UserState(Model):
@@ -162,4 +207,4 @@ class BotChat(Model):
     seen_at = Field(utcnow)
 
 
-ALL_MODELS = (User, Draw, DrawChannel, Player, UserState, BotChat)
+ALL_MODELS = (User, Draw, DrawChannel, DrawPost, Player, DrawRef, Activity, UserState, BotChat)

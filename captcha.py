@@ -218,7 +218,7 @@ def _render(combos):
     return c.to_png()
 
 
-def make(draw_id):
+def make(draw_id, source_chat=None):
     """Собирает новую капчу. Возвращает dict с png, ответом и nonce."""
     colors = list(COLORS)
     target_color = _rng.choice(colors)
@@ -239,6 +239,7 @@ def make(draw_id):
         "target": target,
         "nonce": secrets.token_hex(4),
         "draw_id": int(draw_id),
+        "source_chat": str(source_chat) if source_chat else "",
         "tries": 0,
     }
 

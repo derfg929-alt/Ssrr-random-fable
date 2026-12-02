@@ -13,7 +13,8 @@
       "users": "👥 Users",
       "help": "❓ Help",
       "stats": "📊 Statistics",
-      "admin": "⚙️ Admin commands"
+      "admin": "⚙️ Admin commands",
+      "analytics": "📈 Analytics"
     },
     "invited_notice": "🎉 Someone joined via your link! Total invited: {invited}",
     "invite_share": "📤 Share",
@@ -70,7 +71,8 @@
       "max": "👥 Limit",
       "publish": "🚀 Publish",
       "delete": "🗑 Delete",
-      "settings": "🎛 Settings"
+      "settings": "🎛 Settings",
+      "posts": "📣 Channels"
     },
     "prompt_chat": "Forward a post from the channel or send its @username / t.me/... link.\n\nYou must be a channel admin, and the bot must be an admin too.",
     "prompt_text": "Send the post text. HTML markup is supported.\n\nUp to 4096 characters (or up to 1024 if you add media).",
@@ -126,11 +128,13 @@
       "refs": "Referrals",
       "boost": "Boosts",
       "dice": "Animation",
+      "subs_check": "Subscription check",
       "on": "✅ on",
       "off": "❌ off",
       "boost_on": "+{n} tickets per boost",
       "tickets": "Total tickets",
-      "boosts": "Channel boosts"
+      "boosts": "Channel boosts",
+      "posts_summary": "Publication channels"
     },
     "prompt_target": "How many participants should trigger the end? Send a number from 1 to 1,000,000.",
     "prompt_mode": "🏁 How should the giveaway end?\n\n⏰ By time — on the specified date.\n👥 By participants — when the target number is reached.\n⏰+👥 Both — whichever comes first.",
@@ -155,11 +159,27 @@
       "boost_off": "🚀 Boosts: ❌ off",
       "dice_on": "🎲 Winner animation: ✅ on",
       "dice_off": "🎲 Winner animation: ❌ off",
+      "subs_check_on": "🛡 Subscription check: ✅ on",
+      "subs_check_off": "🛡 Subscription check: ❌ off",
       "back": "⬅️ Back"
     },
     "need_end": "Set the giveaway end date.",
     "winners_over_target": "Winners ({winners}) exceed the participant target ({target}). Lower the winner count or raise the target.",
-    "private_channel_note": "ℹ️ This is a private channel: the post link will look like t.me/c/... and works for subscribers only."
+    "private_channel_note": "ℹ️ This is a private channel: the post link will look like t.me/c/... and works for subscribers only.",
+    "posts": {
+      "title": "📣 Publishing giveaway #{id} — channels: {n}",
+      "add_title": "Choose a channel where the bot should publish this giveaway:",
+      "add": "➕ Add channel",
+      "remove": "🗑",
+      "added": "Channel added.",
+      "removed": "Channel removed.",
+      "dup": "This channel is already added.",
+      "primary": "The main channel cannot be removed.",
+      "limit": "You can add at most {n} channels.",
+      "no_channels": "No available channels. Add the bot to a channel and grant posting rights.",
+      "sent": "✅ published",
+      "pending": "⏳ pending publication"
+    }
   },
   "subs": {
     "add": "➕ Add channel",
@@ -180,6 +200,9 @@
     "no_players": "No participants yet.",
     "players_caption": "Participants of giveaway #{id}: {n}",
     "cloned": "📄 Giveaway #{id} copied.",
+    "subs_check": "Subscriptions: {ok} of {total} · left: {left}",
+    "subs_check_failed": "Some could not be checked — they stay in.",
+    "subs_check_too_many": "Too many participants to check (over {n}).",
     "btn": {
       "edit": "✏️ Edit",
       "delete": "🗑 Delete",
@@ -193,7 +216,9 @@
       "reroll_exclude": "🎲 Exclude previous",
       "share": "📤 Share",
       "cancel": "🚫 Cancel",
-      "results": "🔍 Check results"
+      "results": "🔍 Check results",
+      "check_subs": "🔍 Check subscriptions",
+      "ref_stats": "🏆 Referrals"
     },
     "confirm": {
       "del": "Delete giveaway #{id}? This cannot be undone.",
@@ -215,11 +240,14 @@
     "winner_dm": "🎉 Congratulations! You won the giveaway in channel {channel}.",
     "finished": "The giveaway is already finished.",
     "failed_post": "⚠️ Could not publish giveaway #{id} to channel {channel}.\nError: {err}",
+    "partial_post": "⚠️ Giveaway #{id} was published to {ok} channel(s), but not all:\n{failed}",
     "already": "You are already participating.",
     "full": "Registration is closed.",
     "joined": "✅ You are in! Good luck!",
     "not_subscribed": "Please subscribe first: {channels}",
     "check_failed": "Could not check your subscription. Try again later.",
+    "excluded_unsubscribed": "🚪 Removed unsubscribed: {n}",
+    "subs_check_failed": "⚠️ Some subscriptions could not be checked — those participants stay in the giveaway.",
     "reroll_button": "🔄 Redraw",
     "reroll_done": "🔄 Winners have been redrawn.",
     "reroll_fallback": "ℹ️ Not enough new participants, so winners were picked from everyone.",
@@ -254,7 +282,20 @@
     "tickets_base": "Base: 1",
     "tickets_refs": "Referrals: {refs}",
     "tickets_boost": "Boosts: {boost}×{per_boost}",
+    "ref_top_button": "🏆 Referral leaderboard",
+    "ref_top_title": "🏆 Referral leaderboard for giveaway #{id}",
+    "ref_top_line": "{place} {person} — {refs} invited · {tickets} tickets",
+    "ref_top_empty": "No one has invited friends yet. Your link is above — be the first!",
+    "ref_top_you": "📍 Your place: {place} · invited: {refs}",
+    "ref_top_you_zero": "📍 You haven't invited anyone yet.",
+    "ref_top_owner": "📊 Referrers: {inviters} · invitations: {refs}",
+    "ref_top_disabled": "Referrals are disabled for this giveaway.",
+    "ref_top_post_button": "📣 Post to channel",
+    "ref_top_posted": "✅ Leaderboard posted.",
+    "ref_top_post_failed": "Could not post the leaderboard.",
+    "ref_credited": "🎉 Someone joined giveaway #{id} via your link. You now have {n} invited friends (+1 ticket each).",
     "reminder_24h": "⏰ Giveaway #{id} in {channel} ends in 24 hours ({end}, {tz}).\nParticipants: {players}.",
+    "extended_owner": "⏳ Giveaway #{id} has only {n} participants (need {need}). Extended until {end} ({tz}).",
     "reminder_1h": "⏰ Giveaway #{id} in {channel} ends in an hour ({end}, {tz}).\nParticipants: {players}.",
     "share_button": "📤 Share",
     "share_text": "🎉 Join the giveaway!"
@@ -349,5 +390,20 @@
     "kind_group": "group",
     "more": "…and {n} more",
     "draws_title": "🎉 <b>Giveaways</b>\n\nTotal: <b>{draws}</b>\n• {draft}: {n_draft}\n• {scheduled}: {n_scheduled}\n• {active}: {n_active}\n• {finished}: {n_finished}\n• {cancelled}: {n_cancelled}\n\n👤 Entries: <b>{players}</b> (unique: {uniq})\n🎫 Tickets in active: <b>{tickets}</b>"
+  },
+  "analytics": {
+    "title": "📈 Analytics",
+    "global_title": "🌍 <b>Bot analytics</b>",
+    "global_body": "👥 Users: {users}\n🎁 Giveaways: {draws} · active: {active}\n🎟 Entries: {players}\n📨 Events: {events} · today: {today}",
+    "peak_title": "⏰ Peak online (UTC)",
+    "peak_line": "• {hour}:00 — {n}",
+    "peak_none": "No data yet.",
+    "my_title": "📣 <b>Your channels</b>",
+    "my_body": "Giveaways: {draws} · active: {active}\nParticipants: {players} · average: {avg}",
+    "my_peak": "⏰ Peak joins (UTC): {hour}:00 — {n}",
+    "channel_line": "• {name} — {players} participants, {draws} giveaways",
+    "no_channels": "You have no giveaways yet. Create one and the stats will appear here.",
+    "hint": "ℹ️ You can see stats for your own channels only. Global analytics and the bot-wide peak online are visible to the bot owner.",
+    "refresh": "🔄 Refresh"
   }
 }
